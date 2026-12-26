@@ -1,4 +1,4 @@
-const CACHE_NAME = 'creo-ai-os-v1';
+const CACHE_NAME = 'creo-ai-os-v3';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
@@ -8,7 +8,6 @@ const APP_SHELL_URLS = [
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
-  '/termux_bridge.py',
 ];
 
 self.addEventListener('install', (event) => {
@@ -38,7 +37,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept Termux localhost bridge or local Ollama/llama.cpp calls
+  // Never intercept cross-origin localhost requests
   if (
     url.hostname === '127.0.0.1' ||
     url.hostname === 'localhost'

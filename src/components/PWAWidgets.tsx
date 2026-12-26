@@ -104,29 +104,16 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
   );
 };
 
-export const OfflineIndicator: React.FC<{
-  onOpenOfflineTools?: () => void;
-}> = ({ onOpenOfflineTools }) => {
+export const OfflineIndicator: React.FC = () => {
   return (
     <div
       role="status"
-      className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-[#1F1A10] px-3.5 py-2 text-xs text-amber-100"
+      className="mb-2 flex items-center gap-2 rounded-2xl border border-amber-500/35 bg-[#1F1A10] px-3.5 py-2 text-xs text-amber-100"
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <WifiOff className="w-4 h-4 text-amber-300 shrink-0" />
-        <span className="truncate sm:whitespace-normal">
-          Offline mode — no mobile data. Use your cached workspace & local Termux AI model.
-        </span>
-      </div>
-      {onOpenOfflineTools && (
-        <button
-          type="button"
-          onClick={onOpenOfflineTools}
-          className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/25 shrink-0"
-        >
-          Open Offline AI & Phone Control
-        </button>
-      )}
+      <WifiOff className="w-4 h-4 text-amber-300 shrink-0" />
+      <span className="truncate sm:whitespace-normal">
+        Offline mode — reconnect to continue syncing your workspace.
+      </span>
     </div>
   );
 };

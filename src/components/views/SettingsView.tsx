@@ -4,20 +4,17 @@ import { authFetch } from '../../lib/firebase.ts';
 import { PRESET_USER_DP_URL, processAvatarFileToDataUrl } from '../../lib/avatar.ts';
 import type { ProfileDTO, UsageSummaryDTO, WorkspaceMode } from '../../shared/types.ts';
 import { PWAInstallButton } from '../PWAWidgets.tsx';
-import { MobileControlPanel } from '../MobileControlPanel.tsx';
 
 interface SettingsViewProps {
   profile: ProfileDTO;
   onProfileUpdated: (profile: ProfileDTO) => void;
   onSignOut: () => void;
-  focusMobilePanel?: 'phone' | 'local-ai' | 'guide' | null;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   profile,
   onProfileUpdated,
   onSignOut,
-  focusMobilePanel = null,
 }) => {
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [defaultWorkspaceMode, setDefaultWorkspaceMode] = useState<WorkspaceMode>(
@@ -119,7 +116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Settings & Usage
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Manage profile defaults, mobile app install, Termux phone control, offline AI, and usage limits.
+            Manage profile defaults, mobile app install, and usage limits.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -134,9 +131,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Mobile Control, Offline Local AI & Self-Host Setup */}
-      <MobileControlPanel defaultTab={focusMobilePanel ?? 'phone'} />
 
       {/* Profile Form */}
       <form

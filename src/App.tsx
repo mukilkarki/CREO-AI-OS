@@ -14,12 +14,10 @@ import {
   MessageCircle,
   Video,
   Heart,
-  Smartphone,
+  Settings,
 } from 'lucide-react';
 import { useOnlineStatus } from './hooks/usePWA.ts';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAWidgets.tsx';
-import { MobileControlPanel } from './components/MobileControlPanel.tsx';
-import { loadOfflineSnapshot, saveOfflineSnapshot } from './lib/localOfflineAi.ts';
 import {
   auth,
   authFetch,
@@ -79,8 +77,6 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const [activeNav, setActiveNav] = useState<NavSection>('messenger');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [settingsMobileTab, setSettingsMobileTab] = useState<'phone' | 'local-ai' | 'guide' | null>(null);
-  const [offlinePanelOpen, setOfflinePanelOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<{
     prompt: string;
     mode?: OrchestrationMode;
@@ -164,12 +160,6 @@ export default function App() {
       setModels(data.models ?? []);
       setUsageToday(data.usageToday ?? { totalTokens: 0, dailyLimit: 150000, calls: 0 });
       setPendingApprovalsCount(data.pendingApprovalsCount ?? 0);
-
-      saveOfflineSnapshot({
-        profile: data.profile ?? null,
-        workspaces: wsList,
-        agents: (data.agents ?? []) as AgentDTO[],
-      });
 
       setActiveWorkspaceId((current) => {
         if (current && wsList.some((w) => w.id === current)) return current;
@@ -354,52 +344,11 @@ export default function App() {
     return (
       <div className="min-h-[100dvh] bg-[#0C110F] flex flex-col items-center justify-center gap-4 p-4 text-sm text-[#8FA097]">
         <span>Loading your personal AI workspace...</span>
-        {!isOnline && (
-          <button
-            type="button"
-            onClick={() => setOfflinePanelOpen(true)}
-            className="rounded-full bg-[#4ADE80] px-4 py-2 text-xs font-semibold text-[#08150D]"
-          >
-            Open Offline Local AI & Phone Control
-          </button>
-        )}
-        {offlinePanelOpen && (
-          <div className="w-full max-w-3xl text-left">
-            <MobileControlPanel defaultTab="local-ai" />
-          </div>
-        )}
       </div>
     );
   }
 
   if (!user) {
-    if (!isOnline || offlinePanelOpen) {
-      const snap = loadOfflineSnapshot();
-      return (
-        <div className="min-h-[100dvh] bg-[#0C110F] text-[#EBF2EE] p-3 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h1 className="font-display text-lg font-semibold">CREO AI OS · Offline Workspace</h1>
-              <p className="text-xs text-[#8FA097]">
-                {snap
-                  ? `Cached ${snap.agents.length} agents locally (${new Date(snap.savedAt).toLocaleDateString()})`
-                  : 'Running offline with Termux phone control and local AI.'}
-              </p>
-            </div>
-            {isOnline && (
-              <button
-                type="button"
-                onClick={() => setOfflinePanelOpen(false)}
-                className="rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#CFE0D6]"
-              >
-                Back to Sign In
-              </button>
-            )}
-          </div>
-          <MobileControlPanel defaultTab="local-ai" />
-        </div>
-      );
-    }
     return (
       <SignedOutScreen
         onSignIn={() => void handleSignIn()}
@@ -411,14 +360,6 @@ export default function App() {
   }
 
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0] ?? null;
-
-  const openMobileTools = (tab: 'phone' | 'local-ai' | 'guide' = 'phone') => {
-    setSettingsMobileTab(tab);
-    setActiveNav('settings');
-    window.setTimeout(() => {
-      document.getElementById('mobile-offline-panel')?.scrollIntoView({ behavior: 'smooth' });
-    }, 80);
-  };
 
   return (
     <div className="min-h-[100dvh] bg-[#0C110F] text-[#EBF2EE] flex">
@@ -451,7 +392,7 @@ export default function App() {
         </div>
 
         {/* Offline Banner */}
-        {!isOnline && <OfflineIndicator onOpenOfflineTools={() => openMobileTools('local-ai')} />}
+        {!isOnline && <OfflineIndicator />}
 
         {/* Gmail Manager Report Ready Reminder Banner */}
         {gmailReminder && (
@@ -604,7 +545,6 @@ export default function App() {
                   Retry
                 </button>
               </div>
-              <MobileControlPanel defaultTab={isOnline ? 'phone' : 'local-ai'} />
             </div>
           ) : profile && activeWorkspace ? (
             <>
@@ -714,7 +654,6 @@ export default function App() {
                     profile={profile}
                     onProfileUpdated={(updated) => setProfile(updated)}
                     onSignOut={() => void handleSignOut()}
-                    focusMobilePanel={settingsMobileTab}
                   />
                 </div>
               )}
@@ -764,13 +703,13 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => openMobileTools(isOnline ? 'phone' : 'local-ai')}
+            onClick={() => setActiveNav('settings')}
             className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition-colors ${
               activeNav === 'settings' ? 'text-[#5BE49B] bg-[#1C2D23]' : 'text-[#8FA097]'
             }`}
           >
-            <Smartphone className="w-4 h-4" />
-            <span>Phone</span>
+            <Settings className="w-4 h-4" />
+            <span>Settings</span>
           </button>
           <button
             type="button"
