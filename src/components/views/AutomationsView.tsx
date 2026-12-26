@@ -59,6 +59,17 @@ import {
   Command,
   ShieldAlert,
   FolderCheck,
+  Flame,
+  HelpCircle,
+  Package,
+  Coins,
+  Library,
+  SpellCheck,
+  CloudSun,
+  Globe,
+  Mic,
+  Zap,
+  Rocket,
 } from 'lucide-react';
 import { authFetch } from '../../lib/firebase.ts';
 import { GmailManagerPanel } from '../GmailManagerPanel.tsx';
@@ -78,7 +89,7 @@ interface AutomationsViewProps {
   initialTab?: ViewTab;
 }
 
-type TemplateGroup = 'personal' | 'dev' | 'creovisia' | 'college' | 'hackathon' | 'ecosystem';
+type TemplateGroup = 'tools' | 'personal' | 'dev' | 'creovisia' | 'college' | 'hackathon' | 'ecosystem';
 
 interface TemplateItem {
   id: string;
@@ -102,6 +113,7 @@ const TRIGGER_LABELS: Record<AutomationDTO['triggerType'], string> = {
 };
 
 const GROUP_LABELS: Record<TemplateGroup, string> = {
+  tools: 'Free Web & Tools',
   personal: 'Personal Productivity',
   dev: 'AI Developer',
   creovisia: 'Creovisia Business',
@@ -758,6 +770,259 @@ const TEMPLATES: TemplateItem[] = [
     tag: 'Core · Command',
     Icon: Command,
   },
+
+  // ---- 7. FREE WEB & LIVE TOOLS AUTOMATIONS (48–55) ----
+  {
+    id: 'hn-ai-radar',
+    number: 48,
+    group: 'tools',
+    priority: true,
+    title: 'Hacker News AI Radar',
+    description: 'Pulls top live Hacker News stories on AI, tools, and engineering.',
+    mode: 'auto',
+    triggerType: 'daily_brief',
+    prompt:
+      'Search Hacker News for top AI and LLM stories today. Summarize the 5 most impactful discussions, key takeaways, and why they matter for developers and founders.',
+    tag: 'Free · Hacker News',
+    Icon: Flame,
+  },
+  {
+    id: 'opensource-repo-scout',
+    number: 49,
+    group: 'tools',
+    priority: true,
+    title: 'Open-Source Repo Scout',
+    description: 'Finds top-starred public GitHub repos with zero token required.',
+    mode: 'auto',
+    triggerType: 'manual',
+    prompt:
+      'Search public GitHub repositories for trending open-source AI agent starter kits and developer tools. Compare stars, languages, and pick the best one to fork or study.',
+    tag: 'Free · GitHub Public',
+    Icon: GitBranch,
+  },
+  {
+    id: 'stackoverflow-fix-finder',
+    number: 50,
+    group: 'tools',
+    priority: true,
+    title: 'Stack Overflow Fix Finder',
+    description: 'Pulls live Stack Overflow threads to solve coding bugs fast.',
+    mode: 'single',
+    triggerType: 'manual',
+    prompt:
+      'Search Stack Overflow for my error or coding issue (ask me for the exact error message first), then explain the root cause and provide the cleanest verified fix.',
+    tag: 'Free · Stack Overflow',
+    Icon: HelpCircle,
+  },
+  {
+    id: 'devto-tutorial-curator',
+    number: 51,
+    group: 'tools',
+    title: 'Dev.to Tutorial Curator',
+    description: 'Curates practical Dev.to articles into a crisp learning path.',
+    mode: 'auto',
+    triggerType: 'weekly_review',
+    prompt:
+      'Pull top Dev.to tutorials on AI and React/TypeScript development, rank them by practical value and reading time, and build a focused weekend reading list.',
+    tag: 'Free · Dev.to',
+    Icon: Newspaper,
+  },
+  {
+    id: 'npm-dependency-auditor',
+    number: 52,
+    group: 'tools',
+    title: 'npm Dependency Auditor',
+    description: 'Checks live npm package versions, scores, and lean alternatives.',
+    mode: 'single',
+    triggerType: 'manual',
+    prompt:
+      'Look up live npm Registry packages for my feature need (ask what I am building first), compare latest versions and scores, and recommend the cleanest lightweight option.',
+    tag: 'Free · npm Registry',
+    Icon: Package,
+  },
+  {
+    id: 'currency-pricing-converter',
+    number: 53,
+    group: 'tools',
+    priority: true,
+    title: 'Currency & Pricing Converter',
+    description: 'Uses live ECB FX rates to convert USD, INR, EUR, and GBP.',
+    mode: 'single',
+    triggerType: 'manual',
+    prompt:
+      'Fetch live Frankfurter FX exchange rates for 100 USD and show conversions into INR, EUR, GBP, and SGD with rounded client-friendly pricing tiers.',
+    tag: 'Free · Frankfurter FX',
+    Icon: Coins,
+  },
+  {
+    id: 'textbook-reading-finder',
+    number: 54,
+    group: 'tools',
+    title: 'Textbook & Reading Finder',
+    description: 'Finds classic books and study refs on Open Library for free.',
+    mode: 'auto',
+    triggerType: 'manual',
+    prompt:
+      'Search Open Library for foundational textbooks and reference books on digital electronics, embedded systems, or machine learning and list the top 5 with publication years.',
+    tag: 'Free · Open Library',
+    Icon: Library,
+  },
+  {
+    id: 'vocab-technical-glossary',
+    number: 55,
+    group: 'tools',
+    title: 'Vocab & Technical Glossary',
+    description: 'Pulls live Dictionary definitions, examples, and plain explanations.',
+    mode: 'single',
+    triggerType: 'manual',
+    prompt:
+      'Define the term "latency" using the Free Dictionary, then give a crisp technical engineering explanation, pronunciation guide, synonyms, and real-world example.',
+    tag: 'Free · Dictionary',
+    Icon: SpellCheck,
+  },
+
+  // ---- EXTRA HIGH-VALUE AUTOMATIONS (56–65) ----
+  {
+    id: 'morning-weather-commute',
+    number: 56,
+    group: 'personal',
+    title: 'Weather & Day Plan',
+    description: 'Pairs live Open-Meteo weather with your tasks and schedule.',
+    mode: 'auto',
+    triggerType: 'daily_brief',
+    prompt:
+      'Check the live Open-Meteo weather forecast for my city (ask if unknown) and pair it with my calendar and tasks to suggest outfit, commute buffer, and outdoor window.',
+    tag: 'Free · Open-Meteo',
+    Icon: CloudSun,
+  },
+  {
+    id: 'sunday-reset-ritual',
+    number: 57,
+    group: 'personal',
+    title: 'Sunday Reset & Prep',
+    description: 'Clears mental clutter and locks in next week’s top 3 priorities.',
+    mode: 'sequential',
+    triggerType: 'weekly_review',
+    prompt:
+      'Guide me through a calm Sunday Reset: audit unfinished tasks, capture lingering thoughts into memory, review budget/habits, and define my top 3 focus outcomes for Monday.',
+    tag: 'Weekly · Reset',
+    Icon: RefreshCw,
+  },
+  {
+    id: 'api-package-comparison',
+    number: 58,
+    group: 'dev',
+    title: 'API & Package Comparison',
+    description: 'Compares libraries using live npm and public GitHub stats.',
+    mode: 'parallel',
+    triggerType: 'manual',
+    prompt:
+      'Compare 2–3 npm packages or open-source GitHub repositories for my project (ask which stack first) using live stars, versions, bundle trade-offs, and maintenance signals.',
+    tag: 'Free · npm · GitHub',
+    Icon: Zap,
+  },
+  {
+    id: 'security-env-audit',
+    number: 59,
+    group: 'dev',
+    title: 'Security & Env Audit',
+    description: 'Checks configs and snippets for leaked secrets or risky permissions.',
+    mode: 'single',
+    triggerType: 'manual',
+    prompt:
+      'Act as Shield Security and audit my project config, API route, or env setup (ask me to paste it) for leaked secrets, missing input validation, and overly broad rules.',
+    tag: 'Shield · Safety',
+    Icon: ShieldCheck,
+  },
+  {
+    id: 'international-quote-builder',
+    number: 60,
+    group: 'creovisia',
+    title: 'International Quote Builder',
+    description: 'Builds multi-currency client quotes using live FX rates.',
+    mode: 'sequential',
+    triggerType: 'manual',
+    prompt:
+      'Using live Frankfurter FX rates for 1000 USD, convert a Creovisia project quote into INR, EUR, and GBP with clear milestone splits, deliverables, and validity notes.',
+    tag: 'Free · FX · Billing',
+    Icon: Globe,
+  },
+  {
+    id: 'competitor-market-snapshot',
+    number: 61,
+    group: 'creovisia',
+    title: 'Competitor Market Snapshot',
+    description: 'Blends Hacker News, Wikipedia, and Wikidata into a market brief.',
+    mode: 'parallel',
+    triggerType: 'weekly_review',
+    prompt:
+      'Create a concise competitor and market snapshot using live Hacker News discussions, Wikipedia context, and Wikidata facts. Highlight positioning gaps and opportunities.',
+    tag: 'Free · HN · Wiki',
+    Icon: TrendingUp,
+  },
+  {
+    id: 'literature-review-matrix',
+    number: 62,
+    group: 'college',
+    priority: true,
+    title: 'Literature Review Matrix',
+    description: 'Combines arXiv, OpenAlex, and Open Library into a study table.',
+    mode: 'parallel',
+    triggerType: 'weekly_review',
+    prompt:
+      'Build a structured literature review matrix using live arXiv papers, OpenAlex citations, and Open Library textbooks on my topic (ask the topic or use Edge AI). Include methods and research gaps.',
+    tag: 'Free · arXiv · Books',
+    Icon: BookOpen,
+  },
+  {
+    id: 'viva-oral-exam-coach',
+    number: 63,
+    group: 'college',
+    title: 'Viva & Oral Exam Coach',
+    description: 'Quizzes you like an examiner with follow-up probing questions.',
+    mode: 'single',
+    triggerType: 'manual',
+    prompt:
+      'Act as a strict but fair ECE/CS viva examiner. Ask what subject or project I am presenting, then quiz me one question at a time with feedback and concise model answers.',
+    tag: 'Exam · Practice',
+    Icon: Mic,
+  },
+  {
+    id: 'six-hour-mvp-sprint',
+    number: 64,
+    group: 'hackathon',
+    priority: true,
+    title: '6-Hour MVP Sprint Plan',
+    description: 'Scouts public GitHub starters & npm libs for fast hackathon builds.',
+    mode: 'sequential',
+    triggerType: 'manual',
+    prompt:
+      'Design a ruthless 6-hour hackathon MVP architecture using live public GitHub starter repos and npm packages. Output an hourly checklist prioritizing a working live demo.',
+    tag: 'Free · GitHub · npm',
+    Icon: Rocket,
+  },
+  {
+    id: 'pitch-deck-demo-script',
+    number: 65,
+    group: 'hackathon',
+    title: 'Pitch Deck & Demo Script',
+    description: 'Drafts a 3-minute hackathon pitch, demo script, and judge Q&A.',
+    mode: 'sequential',
+    triggerType: 'manual',
+    prompt:
+      'Ask for my hackathon project summary, then generate a tight 7-slide pitch deck outline, a 3-minute live demo script, and tough judge Q&A responses.',
+    tag: 'Hackathon · Pitch',
+    Icon: Trophy,
+  },
+];
+
+const STARTER_PACK_IDS = [
+  'ai-daily-briefing',
+  'hn-ai-radar',
+  'opensource-repo-scout',
+  'stackoverflow-fix-finder',
+  'currency-pricing-converter',
+  'literature-review-matrix',
 ];
 
 const EMPTY_FORM = {
@@ -792,6 +1057,8 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedNoticeId, setSavedNoticeId] = useState<string | null>(null);
+  const [installingPack, setInstallingPack] = useState(false);
+  const [packNotice, setPackNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState<string | null>(null);
@@ -898,6 +1165,45 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     }
   };
 
+  const handleInstallStarterPack = async () => {
+    setInstallingPack(true);
+    setError(null);
+    setPackNotice(null);
+    try {
+      const existingNames = new Set(items.map((i) => i.name.trim().toLowerCase()));
+      const targets = TEMPLATES.filter(
+        (t) => STARTER_PACK_IDS.includes(t.id) && !existingNames.has(t.title.trim().toLowerCase())
+      );
+      if (targets.length === 0) {
+        setPackNotice('Starter pack automations are already saved.');
+        return;
+      }
+      for (const tpl of targets) {
+        const res = await authFetch('/api/automations', {
+          method: 'POST',
+          body: JSON.stringify({
+            workspaceId: activeWorkspace.id,
+            name: tpl.title,
+            description: tpl.description,
+            triggerType: tpl.triggerType,
+            executionMode: tpl.mode,
+            promptTemplate: tpl.prompt,
+            requiresApproval: tpl.triggerType === 'approval_gated',
+            agentId: null,
+          }),
+        });
+        if (!res.ok) throw new Error('Could not save starter pack.');
+      }
+      await load();
+      setTab('mine');
+      setPackNotice(`Added ${targets.length} free automation${targets.length === 1 ? '' : 's'} to My Automations.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to add starter pack.');
+    } finally {
+      setInstallingPack(false);
+    }
+  };
+
   const handleToggleEnabled = async (item: AutomationDTO) => {
     setError(null);
     try {
@@ -974,6 +1280,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const tabs: Array<{ id: ViewTab; label: string; Icon: React.FC<{ className?: string }> }> = [
     { id: 'gmail_manager', label: 'Gmail Manager (12pm & 6pm)', Icon: Mail },
     { id: 'mine', label: `My Automations (${items.length})`, Icon: LayoutGrid },
+    { id: 'tools', label: `Free Tools (${countGroup('tools')})`, Icon: Zap },
     { id: 'personal', label: `Personal (${countGroup('personal')})`, Icon: Home },
     { id: 'dev', label: `AI Dev (${countGroup('dev')})`, Icon: Code2 },
     { id: 'creovisia', label: `Creovisia (${countGroup('creovisia')})`, Icon: Briefcase },
@@ -1002,10 +1309,19 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search all 47 templates..."
+              placeholder={`Search all ${TEMPLATES.length} templates...`}
               className="w-56 sm:w-64 rounded-full border border-[#28352E] bg-[#171F1B] pl-9 pr-4 py-2 text-xs text-[#EBF2EE] placeholder:text-[#788A80] focus:border-[#4ADE80]/50 focus:outline-none"
             />
           </div>
+          <button
+            type="button"
+            disabled={installingPack}
+            onClick={() => void handleInstallStarterPack()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#2E4638] bg-[#18261E] px-3.5 py-2 text-xs font-medium text-[#7EEBA9] hover:bg-[#203328] disabled:opacity-50 whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {installingPack ? 'Adding...' : 'Add Free Pack'}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1155,6 +1471,12 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
         </div>
       )}
 
+      {packNotice && (
+        <div className="rounded-xl border border-[#2E4638] bg-[#18261E] px-4 py-2.5 text-xs text-[#9EEAB9]">
+          {packNotice}
+        </div>
+      )}
+
       {tab === 'gmail_manager' ? (
         <GmailManagerPanel
           activeWorkspace={activeWorkspace}
@@ -1168,8 +1490,19 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
             <div className="h-36 rounded-2xl bg-[#18201C] animate-pulse" />
           </div>
         ) : visibleMine.length === 0 ? (
-          <div className="rounded-2xl border border-[#25312B] bg-[#151C18] p-10 text-center text-sm text-[#8FA097]">
-            No saved automations yet. Save any template from Personal, AI Dev, Creovisia, College, Hackathon &amp; Career, or CREO Ecosystem, or click New to build your own.
+          <div className="rounded-2xl border border-[#25312B] bg-[#151C18] p-10 text-center space-y-4">
+            <p className="text-sm text-[#8FA097]">
+              No saved automations yet. Add the 6-workflow Free Starter Pack in one click, save any template from Free Tools, Personal, AI Dev, Creovisia, College, Hackathon &amp; Career, or CREO Ecosystem, or click New.
+            </p>
+            <button
+              type="button"
+              disabled={installingPack}
+              onClick={() => void handleInstallStarterPack()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#D7F2DE] px-4 py-2 text-xs font-semibold text-[#0C1A12] hover:bg-[#C3E9CE] disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {installingPack ? 'Adding Free Pack...' : 'Add Free Starter Pack (6 workflows)'}
+            </button>
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

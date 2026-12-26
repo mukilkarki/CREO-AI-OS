@@ -164,7 +164,15 @@ export type IntegrationProvider =
   | 'dropbox'
   | 'arxiv'
   | 'wikidata'
-  | 'openalex';
+  | 'openalex'
+  | 'hacker_news'
+  | 'github_public'
+  | 'devto'
+  | 'stackexchange'
+  | 'npm_registry'
+  | 'open_library'
+  | 'frankfurter'
+  | 'dictionary';
 
 export interface IntegrationDTO {
   id: number;

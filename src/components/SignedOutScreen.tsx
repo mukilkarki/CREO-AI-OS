@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRight, Layers, ShieldCheck, Brain } from 'lucide-react';
+import { activeFirebaseProjectId } from '../lib/firebase.ts';
 
 interface SignedOutScreenProps {
   onSignIn: () => void;
@@ -78,6 +79,16 @@ export const SignedOutScreen: React.FC<SignedOutScreenProps> = ({
             {error && (
               <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200 leading-relaxed space-y-2">
                 <p>{error}</p>
+                {/(access_denied|test users|testing mode|verification)/i.test(error) && (
+                  <a
+                    href={`https://console.cloud.google.com/auth/audience?project=${encodeURIComponent(activeFirebaseProjectId)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block text-xs font-semibold text-[#5BE49B] underline underline-offset-4 hover:text-[#86F2B8]"
+                  >
+                    Open Google Cloud OAuth Audience ({activeFirebaseProjectId})
+                  </a>
+                )}
                 {!onSignInRedirect && typeof window !== 'undefined' && (
                   <a
                     href={window.location.href}

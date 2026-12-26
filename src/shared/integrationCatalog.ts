@@ -83,6 +83,14 @@ export const INTEGRATION_CATALOG: readonly IntegrationCatalogDef[] = [
   { provider: 'crewai', displayName: 'CrewAI', mainAgent: 'Flow Architect', authKind: 'env_key', envVar: 'CREWAI_API_KEY', scopes: [] },
   { provider: 'dify', displayName: 'Dify', mainAgent: 'Flow Architect', authKind: 'env_key', envVar: 'DIFY_API_KEY', scopes: [] },
   { provider: 'dropbox', displayName: 'Dropbox', mainAgent: 'Vault Storage', authKind: 'env_key', envVar: 'DROPBOX_ACCESS_TOKEN', scopes: [] },
+  { provider: 'hacker_news', displayName: 'Hacker News', mainAgent: 'Echo Growth', authKind: 'free_api', scopes: [] },
+  { provider: 'github_public', displayName: 'GitHub Public', mainAgent: 'Forge', authKind: 'free_api', scopes: [] },
+  { provider: 'devto', displayName: 'Dev.to', mainAgent: 'Forge', authKind: 'free_api', scopes: [] },
+  { provider: 'stackexchange', displayName: 'Stack Overflow', mainAgent: 'Forge', authKind: 'free_api', scopes: [] },
+  { provider: 'npm_registry', displayName: 'npm Registry', mainAgent: 'Forge', authKind: 'free_api', scopes: [] },
+  { provider: 'open_library', displayName: 'Open Library', mainAgent: 'Sage Scholar', authKind: 'free_api', scopes: [] },
+  { provider: 'frankfurter', displayName: 'Frankfurter FX', mainAgent: 'Pulse', authKind: 'free_api', scopes: [] },
+  { provider: 'dictionary', displayName: 'Free Dictionary', mainAgent: 'Lex Knowledge', authKind: 'free_api', scopes: [] },
 ];
 
 export const INTEGRATION_MAP = new Map<string, IntegrationCatalogDef>(

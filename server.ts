@@ -28,11 +28,19 @@ import {
 } from './src/server/integrations/gmailManagerStateless.ts';
 import { normalizeGmailManagerConfig } from './src/shared/gmailManager.ts';
 import {
+  getFrankfurterRates,
   getOpenMeteoWeather,
   listGitHubRepos,
+  lookupDictionaryWord,
   searchArxiv,
+  searchDevToArticles,
+  searchHackerNews,
   searchHuggingFaceModels,
+  searchNpmPackages,
   searchOpenAlex,
+  searchOpenLibrary,
+  searchPublicGitHubRepos,
+  searchStackOverflow,
   searchWikidata,
   searchWikipedia,
 } from './src/server/integrations/publicApis.ts';
@@ -714,6 +722,112 @@ app.get('/api/integrations/huggingface/search', requireAuth, async (req: AuthReq
     res.json({ results: await searchHuggingFaceModels(q, 6, process.env['HF_TOKEN']) });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Hugging Face search failed.' });
+  }
+});
+
+app.get('/api/integrations/hn/search', requireAuth, async (req: AuthRequest, res) => {
+  const q = String(req.query['q'] ?? '').trim() || 'AI';
+  if (q.length > 200) {
+    res.status(400).json({ error: 'Query must be under 200 characters.' });
+    return;
+  }
+  try {
+    res.json({ results: await searchHackerNews(q, 6) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Hacker News search failed.' });
+  }
+});
+
+app.get('/api/integrations/github-public/search', requireAuth, async (req: AuthRequest, res) => {
+  const q = String(req.query['q'] ?? '').trim();
+  if (!q || q.length > 200) {
+    res.status(400).json({ error: 'Provide a search query between 1 and 200 characters.' });
+    return;
+  }
+  try {
+    res.json({ results: await searchPublicGitHubRepos(q, 6) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'GitHub public search failed.' });
+  }
+});
+
+app.get('/api/integrations/devto/search', requireAuth, async (req: AuthRequest, res) => {
+  const q = String(req.query['q'] ?? '').trim();
+  if (q.length > 80) {
+    res.status(400).json({ error: 'Tag must be under 80 characters.' });
+    return;
+  }
+  try {
+    res.json({ results: await searchDevToArticles(q, 6) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Dev.to search failed.' });
+  }
+});
+
+app.get('/api/integrations/stackoverflow/search', requireAuth, async (req: AuthRequest, res) => {
+  const q = String(req.query['q'] ?? '').trim();
+  if (!q || q.length > 200) {
+    res.status(400).json({ error: 'Provide a search query between 1 and 200 characters.' });
+    return;
+  }
+  try {
+    res.json({ results: await searchStackOverflow(q, 6) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Stack Overflow search failed.' });
+  }
+});
+
+app.get('/api/integrations/npm/search', requireAuth, async (req: AuthRequest, res) => {
+  const q = String(req.query['q'] ?? '').trim();
+  if (!q || q.length > 120) {
+    res.status(400).json({ error: 'Provide a package query between 1 and 120 characters.' });
+    return;
+  }
+  try {
+    res.json({ results: await searchNpmPackages(q, 6) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'npm search failed.' });
+  }
+});
+
+app.get('/api/integrations/openlibrary/search', requireAuth, async (req: AuthRequest, res) => {
+  const q = String(req.query['q'] ?? '').trim();
+  if (!q || q.length > 200) {
+    res.status(400).json({ error: 'Provide a search query between 1 and 200 characters.' });
+    return;
+  }
+  try {
+    res.json({ results: await searchOpenLibrary(q, 6) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Open Library search failed.' });
+  }
+});
+
+app.get('/api/integrations/fx', requireAuth, async (req: AuthRequest, res) => {
+  const base = String(req.query['base'] ?? 'USD').trim().toUpperCase();
+  const amountRaw = Number(req.query['amount'] ?? 1);
+  const amount = Number.isFinite(amountRaw) && amountRaw > 0 ? amountRaw : 1;
+  const targetsRaw = String(req.query['to'] ?? '').trim();
+  const targets = targetsRaw
+    ? targetsRaw.split(',').map((t) => t.trim().toUpperCase()).filter(Boolean).slice(0, 8)
+    : ['INR', 'EUR', 'GBP', 'JPY', 'SGD'];
+  try {
+    res.json({ rates: await getFrankfurterRates(base, amount, targets) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'FX rate lookup failed.' });
+  }
+});
+
+app.get('/api/integrations/dictionary', requireAuth, async (req: AuthRequest, res) => {
+  const word = String(req.query['word'] ?? '').trim();
+  if (!word || word.length > 60) {
+    res.status(400).json({ error: 'Provide a word between 1 and 60 characters.' });
+    return;
+  }
+  try {
+    res.json({ entry: await lookupDictionaryWord(word) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Dictionary lookup failed.' });
   }
 });
 

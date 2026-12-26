@@ -17,6 +17,14 @@ import {
   Database,
   GraduationCap,
   Boxes,
+  Flame,
+  GitBranch,
+  Newspaper,
+  HelpCircle,
+  Package,
+  Library,
+  Coins,
+  SpellCheck,
 } from 'lucide-react';
 import {
   authFetch,
@@ -119,6 +127,86 @@ interface GitHubRepo {
   isPrivate: boolean;
 }
 
+interface HnStoryResult {
+  id: string;
+  title: string;
+  author: string;
+  points: number;
+  numComments: number;
+  createdAt: string;
+  url: string;
+}
+
+interface PublicGitHubRepoResult {
+  id: number;
+  fullName: string;
+  description: string | null;
+  htmlUrl: string;
+  language: string | null;
+  stars: number;
+  forks: number;
+  updatedAt: string;
+}
+
+interface DevToArticleResult {
+  id: number;
+  title: string;
+  description: string;
+  author: string;
+  reactions: number;
+  readingTimeMin: number;
+  publishedAt: string;
+  tags: string[];
+  url: string;
+}
+
+interface StackOverflowResultItem {
+  questionId: number;
+  title: string;
+  score: number;
+  answerCount: number;
+  isAnswered: boolean;
+  tags: string[];
+  url: string;
+}
+
+interface NpmPackageItem {
+  name: string;
+  version: string;
+  description: string;
+  date: string;
+  weeklyScore: number;
+  url: string;
+}
+
+interface OpenLibraryBookItem {
+  key: string;
+  title: string;
+  authors: string[];
+  firstPublishYear: number | null;
+  editionCount: number;
+  url: string;
+}
+
+interface FxRateData {
+  amount: number;
+  base: string;
+  date: string;
+  rates: Array<{ currency: string; value: number }>;
+}
+
+interface DictionaryEntryData {
+  word: string;
+  phonetic: string | null;
+  meanings: Array<{
+    partOfSpeech: string;
+    definition: string;
+    example: string | null;
+    synonyms: string[];
+  }>;
+  sourceUrl: string | null;
+}
+
 type PendingConfirm =
   | { type: 'create_meet' }
   | { type: 'create_task'; title: string; notes: string; due: string };
@@ -149,6 +237,14 @@ const DESCRIPTIONS: Record<string, string> = {
   wikidata: 'Live free structured knowledge graph entity search with zero API key required.',
   openalex: 'Live free scholarly works and citation search with zero API key required.',
   huggingface: 'Live free open-source model hub search (optional HF_TOKEN in server secrets).',
+  hacker_news: 'Live free Hacker News AI & tech stories via Algolia with zero API key required.',
+  github_public: 'Live free public GitHub repository search sorted by stars — no token needed.',
+  devto: 'Live free Dev.to developer tutorials and guides by tag with zero API key required.',
+  stackexchange: 'Live free Stack Overflow Q&A search for bugs and solutions with zero API key required.',
+  npm_registry: 'Live free npm package search, versions, and quality scores with zero API key required.',
+  open_library: 'Live free Open Library search across textbooks, classics, and study references.',
+  frankfurter: 'Live free European Central Bank FX currency conversion for global quotes and pricing.',
+  dictionary: 'Live free English dictionary definitions, phonetics, examples, and synonyms.',
   langchain: 'Orchestrate LangChain / LangSmith traces when LANGCHAIN_API_KEY is configured.',
   crewai: 'Connect CrewAI multi-agent workflows when CREWAI_API_KEY is configured.',
   dify: 'Run Dify app pipelines when DIFY_API_KEY is set in server secrets.',
@@ -161,13 +257,21 @@ const DESCRIPTIONS: Record<string, string> = {
 
 const PRIORITY_ORDER = [
   'gemini',
-  'openrouter',
+  'hacker_news',
+  'github_public',
+  'stackexchange',
+  'devto',
+  'npm_registry',
+  'frankfurter',
+  'open_library',
+  'dictionary',
   'huggingface',
   'arxiv',
   'openalex',
   'wikidata',
   'wikipedia',
   'open_meteo',
+  'openrouter',
   'gmail',
   'google_calendar',
   'google_drive',
@@ -228,6 +332,23 @@ export const IntegrationsView: React.FC = () => {
   const [weatherCity, setWeatherCity] = useState('');
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
   const [githubRepos, setGithubRepos] = useState<GitHubRepo[]>([]);
+  const [hnQuery, setHnQuery] = useState('');
+  const [hnResults, setHnResults] = useState<HnStoryResult[]>([]);
+  const [ghPubQuery, setGhPubQuery] = useState('');
+  const [ghPubResults, setGhPubResults] = useState<PublicGitHubRepoResult[]>([]);
+  const [devtoQuery, setDevtoQuery] = useState('');
+  const [devtoResults, setDevtoResults] = useState<DevToArticleResult[]>([]);
+  const [soQuery, setSoQuery] = useState('');
+  const [soResults, setSoResults] = useState<StackOverflowResultItem[]>([]);
+  const [npmQuery, setNpmQuery] = useState('');
+  const [npmResults, setNpmResults] = useState<NpmPackageItem[]>([]);
+  const [bookQuery, setBookQuery] = useState('');
+  const [bookResults, setBookResults] = useState<OpenLibraryBookItem[]>([]);
+  const [fxAmount, setFxAmount] = useState('100');
+  const [fxBase, setFxBase] = useState('USD');
+  const [fxData, setFxData] = useState<FxRateData | null>(null);
+  const [dictWord, setDictWord] = useState('');
+  const [dictEntry, setDictEntry] = useState<DictionaryEntryData | null>(null);
 
   const [taskTitle, setTaskTitle] = useState('');
   const [taskNotes, setTaskNotes] = useState('');
@@ -496,6 +617,109 @@ export const IntegrationsView: React.FC = () => {
       setGithubRepos(data.repos ?? []);
       setNotice(`Loaded ${(data.repos ?? []).length} GitHub repo(s).`);
     });
+
+  const searchHnHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = hnQuery.trim() || 'AI';
+    void runFetch('hacker_news', async () => {
+      const res = await authFetch(`/api/integrations/hn/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Hacker News lookup failed.');
+      setHnResults(data.results ?? []);
+      setNotice(`Found ${(data.results ?? []).length} Hacker News story(ies) for "${q}".`);
+    });
+  };
+
+  const searchGhPubHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = ghPubQuery.trim();
+    if (!q) return;
+    void runFetch('github_public', async () => {
+      const res = await authFetch(`/api/integrations/github-public/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'GitHub public search failed.');
+      setGhPubResults(data.results ?? []);
+      setNotice(`Found ${(data.results ?? []).length} public GitHub repo(s) for "${q}".`);
+    });
+  };
+
+  const searchDevtoHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = devtoQuery.trim();
+    void runFetch('devto', async () => {
+      const res = await authFetch(`/api/integrations/devto/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Dev.to lookup failed.');
+      setDevtoResults(data.results ?? []);
+      setNotice(`Loaded ${(data.results ?? []).length} Dev.to article(s).`);
+    });
+  };
+
+  const searchSoHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = soQuery.trim();
+    if (!q) return;
+    void runFetch('stackexchange', async () => {
+      const res = await authFetch(`/api/integrations/stackoverflow/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Stack Overflow lookup failed.');
+      setSoResults(data.results ?? []);
+      setNotice(`Found ${(data.results ?? []).length} Stack Overflow thread(s) for "${q}".`);
+    });
+  };
+
+  const searchNpmHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = npmQuery.trim();
+    if (!q) return;
+    void runFetch('npm_registry', async () => {
+      const res = await authFetch(`/api/integrations/npm/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'npm lookup failed.');
+      setNpmResults(data.results ?? []);
+      setNotice(`Found ${(data.results ?? []).length} npm package(s) for "${q}".`);
+    });
+  };
+
+  const searchBookHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = bookQuery.trim();
+    if (!q) return;
+    void runFetch('open_library', async () => {
+      const res = await authFetch(`/api/integrations/openlibrary/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Open Library lookup failed.');
+      setBookResults(data.results ?? []);
+      setNotice(`Found ${(data.results ?? []).length} Open Library book(s) for "${q}".`);
+    });
+  };
+
+  const lookupFxHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(fxAmount) || 1;
+    void runFetch('frankfurter', async () => {
+      const res = await authFetch(
+        `/api/integrations/fx?base=${encodeURIComponent(fxBase)}&amount=${encodeURIComponent(String(amt))}`
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Currency lookup failed.');
+      setFxData(data.rates as FxRateData);
+      setNotice(`Loaded live FX rates for ${amt} ${fxBase}.`);
+    });
+  };
+
+  const lookupDictHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    const w = dictWord.trim();
+    if (!w) return;
+    void runFetch('dictionary', async () => {
+      const res = await authFetch(`/api/integrations/dictionary?word=${encodeURIComponent(w)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Dictionary lookup failed.');
+      setDictEntry(data.entry as DictionaryEntryData);
+      setNotice(`Loaded definition for "${w}".`);
+    });
+  };
 
   const handleCopyMeetLink = async (uri: string) => {
     try {
@@ -882,6 +1106,163 @@ export const IntegrationsView: React.FC = () => {
                       </button>
                     </form>
                   )}
+                  {item.provider === 'hacker_news' && (
+                    <form onSubmit={searchHnHandler} className="flex items-center gap-2">
+                      <input
+                        value={hnQuery}
+                        onChange={(e) => setHnQuery(e.target.value)}
+                        placeholder="AI, startup, rust..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'hacker_news'}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <Flame className="w-3 h-3" />
+                        Go
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'github_public' && (
+                    <form onSubmit={searchGhPubHandler} className="flex items-center gap-2">
+                      <input
+                        value={ghPubQuery}
+                        onChange={(e) => setGhPubQuery(e.target.value)}
+                        placeholder="Search repos..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'github_public' || !ghPubQuery.trim()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <GitBranch className="w-3 h-3" />
+                        Go
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'devto' && (
+                    <form onSubmit={searchDevtoHandler} className="flex items-center gap-2">
+                      <input
+                        value={devtoQuery}
+                        onChange={(e) => setDevtoQuery(e.target.value)}
+                        placeholder="Tag: react, ai..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'devto'}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <Newspaper className="w-3 h-3" />
+                        Go
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'stackexchange' && (
+                    <form onSubmit={searchSoHandler} className="flex items-center gap-2">
+                      <input
+                        value={soQuery}
+                        onChange={(e) => setSoQuery(e.target.value)}
+                        placeholder="Error or question..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'stackexchange' || !soQuery.trim()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <HelpCircle className="w-3 h-3" />
+                        Go
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'npm_registry' && (
+                    <form onSubmit={searchNpmHandler} className="flex items-center gap-2">
+                      <input
+                        value={npmQuery}
+                        onChange={(e) => setNpmQuery(e.target.value)}
+                        placeholder="Package name..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'npm_registry' || !npmQuery.trim()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <Package className="w-3 h-3" />
+                        Go
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'open_library' && (
+                    <form onSubmit={searchBookHandler} className="flex items-center gap-2">
+                      <input
+                        value={bookQuery}
+                        onChange={(e) => setBookQuery(e.target.value)}
+                        placeholder="Book or topic..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'open_library' || !bookQuery.trim()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <Library className="w-3 h-3" />
+                        Go
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'frankfurter' && (
+                    <form onSubmit={lookupFxHandler} className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        value={fxAmount}
+                        onChange={(e) => setFxAmount(e.target.value)}
+                        className="w-20 rounded-full border border-[#2C3A32] bg-[#101613] px-2.5 py-1.5 text-xs text-[#EBF2EE]"
+                      />
+                      <select
+                        value={fxBase}
+                        onChange={(e) => setFxBase(e.target.value)}
+                        className="rounded-full border border-[#2C3A32] bg-[#101613] px-2.5 py-1.5 text-xs text-[#EBF2EE]"
+                      >
+                        <option value="USD">USD</option>
+                        <option value="INR">INR</option>
+                        <option value="EUR">EUR</option>
+                        <option value="GBP">GBP</option>
+                        <option value="SGD">SGD</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={checking === 'frankfurter'}
+                        className="ml-auto inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <Coins className="w-3 h-3" />
+                        Convert
+                      </button>
+                    </form>
+                  )}
+                  {item.provider === 'dictionary' && (
+                    <form onSubmit={lookupDictHandler} className="flex items-center gap-2">
+                      <input
+                        value={dictWord}
+                        onChange={(e) => setDictWord(e.target.value)}
+                        placeholder="English word..."
+                        className="min-w-0 flex-1 rounded-full border border-[#2C3A32] bg-[#101613] px-3 py-1.5 text-xs text-[#EBF2EE] placeholder:text-[#788A80]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checking === 'dictionary' || !dictWord.trim()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#D7F2DE] px-3 py-1.5 text-xs font-semibold text-[#0C1A12] disabled:opacity-45"
+                      >
+                        <SpellCheck className="w-3 h-3" />
+                        Define
+                      </button>
+                    </form>
+                  )}
                   {item.provider === 'github' && connected && (
                     <button
                       type="button"
@@ -1129,6 +1510,219 @@ export const IntegrationsView: React.FC = () => {
                 className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
               >
                 Model <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {fxData && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <div>
+              <div className="text-xs text-[#8FA097]">Frankfurter FX · Live ECB Rates ({fxData.date})</div>
+              <h3 className="font-display text-lg font-semibold text-[#EBF2EE]">
+                {fxData.amount.toLocaleString()} {fxData.base}
+              </h3>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {fxData.rates.map((r) => (
+              <div key={r.currency} className="rounded-xl bg-[#121815] border border-[#222D27] p-3">
+                <div className="font-mono text-xs text-[#8FA097]">{r.currency}</div>
+                <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#5BE49B]">
+                  {r.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {dictEntry && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <div>
+              <div className="text-xs text-[#8FA097]">Free Dictionary</div>
+              <h3 className="font-display text-lg font-semibold text-[#EBF2EE]">
+                {dictEntry.word}{' '}
+                {dictEntry.phonetic && (
+                  <span className="font-mono text-xs font-normal text-[#8FA097]">{dictEntry.phonetic}</span>
+                )}
+              </h3>
+            </div>
+            {dictEntry.sourceUrl && (
+              <a
+                href={dictEntry.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1"
+              >
+                Source <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+          <div className="space-y-2.5">
+            {dictEntry.meanings.map((m, idx) => (
+              <div key={idx} className="text-xs space-y-0.5">
+                <span className="font-mono text-[#5BE49B]">{m.partOfSpeech}</span>{' '}
+                <span className="text-[#EBF2EE]">{m.definition}</span>
+                {m.example && <p className="text-[#8FA097] italic">&ldquo;{m.example}&rdquo;</p>}
+                {m.synonyms.length > 0 && (
+                  <p className="text-[#7F9187]">Synonyms: {m.synonyms.join(', ')}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hnResults.length > 0 && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
+          <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">Hacker News Stories</div>
+          {hnResults.map((s) => (
+            <div key={s.id} className="px-5 py-3.5 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#EBF2EE]">{s.title}</div>
+                <div className="text-xs font-mono text-[#7F9187] mt-0.5">
+                  {s.points} pts · {s.numComments} comments · {s.author} · {s.createdAt}
+                </div>
+              </div>
+              <a
+                href={s.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+              >
+                Read <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {ghPubResults.length > 0 && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
+          <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">GitHub Public Repositories</div>
+          {ghPubResults.map((repo) => (
+            <div key={repo.id} className="px-5 py-3.5 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#EBF2EE] truncate">{repo.fullName}</div>
+                <div className="text-xs font-mono text-[#7F9187] mt-0.5">
+                  {repo.language || 'Code'} · ★ {repo.stars.toLocaleString()} · {repo.forks.toLocaleString()} forks · {repo.updatedAt}
+                </div>
+                {repo.description && <p className="text-xs text-[#95A69C] mt-1">{repo.description}</p>}
+              </div>
+              <a
+                href={repo.htmlUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+              >
+                Repo <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {devtoResults.length > 0 && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
+          <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">Dev.to Articles</div>
+          {devtoResults.map((a) => (
+            <div key={a.id} className="px-5 py-3.5 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#EBF2EE]">{a.title}</div>
+                <div className="text-xs font-mono text-[#7F9187] mt-0.5">
+                  {a.author} · {a.readingTimeMin} min · {a.reactions} reactions · {a.publishedAt}
+                </div>
+                {a.description && <p className="text-xs text-[#95A69C] mt-1">{a.description}</p>}
+              </div>
+              <a
+                href={a.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+              >
+                Article <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {soResults.length > 0 && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
+          <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">Stack Overflow Threads</div>
+          {soResults.map((qItem) => (
+            <div key={qItem.questionId} className="px-5 py-3.5 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#EBF2EE]">{qItem.title}</div>
+                <div className="text-xs font-mono text-[#7F9187] mt-0.5">
+                  score {qItem.score} · {qItem.answerCount} answers{qItem.isAnswered ? ' · answered' : ''}
+                  {qItem.tags.length ? ` · ${qItem.tags.join(', ')}` : ''}
+                </div>
+              </div>
+              <a
+                href={qItem.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+              >
+                Open <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {npmResults.length > 0 && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
+          <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">npm Registry Packages</div>
+          {npmResults.map((pkg) => (
+            <div key={pkg.name} className="px-5 py-3.5 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#EBF2EE]">
+                  {pkg.name}{' '}
+                  <span className="font-mono text-xs text-[#7F9187]">v{pkg.version}</span>
+                </div>
+                <div className="text-xs font-mono text-[#7F9187] mt-0.5">
+                  score {pkg.weeklyScore} · updated {pkg.date}
+                </div>
+                {pkg.description && <p className="text-xs text-[#95A69C] mt-1">{pkg.description}</p>}
+              </div>
+              <a
+                href={pkg.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+              >
+                npm <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {bookResults.length > 0 && (
+        <div className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
+          <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">Open Library Books</div>
+          {bookResults.map((b) => (
+            <div key={b.key} className="px-5 py-3.5 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#EBF2EE]">{b.title}</div>
+                <div className="text-xs font-mono text-[#7F9187] mt-0.5">
+                  {b.firstPublishYear ?? 'n/a'} · {b.editionCount} edition(s)
+                  {b.authors.length ? ` · ${b.authors.join(', ')}` : ''}
+                </div>
+              </div>
+              <a
+                href={b.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+              >
+                Book <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           ))}

@@ -90,7 +90,19 @@ export function formatFirebaseAuthError(err: unknown): string {
     err && typeof err === 'object' && 'code' in err
       ? String((err as { code?: unknown }).code || '')
       : '';
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  const hay = `${code} ${rawMsg}`.toLowerCase();
   const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+
+  if (
+    hay.includes('access_denied') ||
+    hay.includes('access-denied') ||
+    hay.includes('verification') ||
+    hay.includes('approved testers') ||
+    hay.includes('403')
+  ) {
+    return `Access blocked (403 access_denied): project "${activeFirebaseProjectId}" is in Google OAuth Testing mode. Add your Google account under Google Cloud Console → Google Auth Platform → Audience → Test users (or publish the OAuth app), then try again.`;
+  }
 
   switch (code) {
     case 'auth/unauthorized-domain':
@@ -111,9 +123,8 @@ export function formatFirebaseAuthError(err: unknown): string {
     case 'auth/network-request-failed':
       return 'Network error while contacting Google sign-in. Check your connection and try again.';
     default: {
-      const msg = err instanceof Error ? err.message : '';
       return code
-        ? `Sign-in failed (${code}). ${msg}`
+        ? `Sign-in failed (${code}). ${rawMsg}`
         : 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.';
     }
   }
@@ -168,13 +179,17 @@ export const connectGoogleWorkspace = async () => {
   for (const scope of WORKSPACE_SCOPES) {
     provider.addScope(scope);
   }
-  const result = await signInWithPopup(auth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Could not obtain a Google Workspace access token from sign-in.');
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Could not obtain a Google Workspace access token from sign-in.');
+    }
+    setWorkspaceAccessToken(credential.accessToken);
+    return { user: result.user, accessToken: credential.accessToken };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
   }
-  setWorkspaceAccessToken(credential.accessToken);
-  return { user: result.user, accessToken: credential.accessToken };
 };
 
 export const logOut = async () => {

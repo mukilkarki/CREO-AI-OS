@@ -10,8 +10,8 @@ Every Gmail account that signs in automatically gets its **own isolated** Person
 
 ### Step 1 — Allow the Other Gmail in Google Cloud (if in Testing Mode)
 If Google blocks the second account with *"Access blocked: app has not completed the Google verification process"*:
-1. Sign in to [Google Cloud Console](https://console.cloud.google.com/) using the **owner account** of your Firebase project (`arctic-media-gdrm3`).
-2. Go to **APIs & Services → OAuth consent screen**.
+1. Sign in to [Google Cloud Console](https://console.cloud.google.com/auth/audience?project=gen-lang-client-0785006870) using the **owner account** of your Firebase project (`gen-lang-client-0785006870`).
+2. Go to **Google Auth Platform → Audience** (or **APIs & Services → OAuth consent screen**).
 3. Scroll to **Test users** and click **+ ADD USERS**.
 4. Enter the other Gmail address (e.g., `mukilkarkimail@gmail.com`) and click **Save**.
 

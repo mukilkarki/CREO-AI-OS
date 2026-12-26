@@ -21,11 +21,19 @@ import {
   listUpcomingCalendarEvents,
 } from '../integrations/googleWorkspace.ts';
 import {
+  getFrankfurterRates,
   getOpenMeteoWeather,
   listGitHubRepos,
+  lookupDictionaryWord,
   searchArxiv,
+  searchDevToArticles,
+  searchHackerNews,
   searchHuggingFaceModels,
+  searchNpmPackages,
   searchOpenAlex,
+  searchOpenLibrary,
+  searchPublicGitHubRepos,
+  searchStackOverflow,
   searchWikidata,
   searchWikipedia,
 } from '../integrations/publicApis.ts';
@@ -351,6 +359,141 @@ export async function runStatelessOrchestration(params: {
                 text: 'Live Hugging Face Hub models:\n' + models.map((m) => `- ${m.id} (${m.pipelineTag || 'general'}, ${m.downloads.toLocaleString()} downloads) ${m.url}`).join('\n'),
               }
         )
+        .catch(() => null)
+    );
+  }
+
+  if (/\b(hacker\s*news|hn\b|tech news|ai news|y\s*combinator)\b/i.test(prompt)) {
+    const q = extractResearchQuery(prompt, /\b(hacker\s*news|hn|tech\s+news|ai\s+news|y\s*combinator|news|digest|radar)\b/gi) || 'AI';
+    integrationTasks.push(
+      searchHackerNews(q, 5)
+        .then((stories) =>
+          stories.length === 0
+            ? null
+            : {
+                provider: 'hacker_news',
+                label: `Hacker News · ${q}`,
+                text: 'Live Hacker News stories:\n' + stories.map((s) => `- ${s.title} (${s.points} pts, ${s.numComments} comments, ${s.createdAt}) ${s.url}`).join('\n'),
+              }
+        )
+        .catch(() => null)
+    );
+  }
+
+  if (/\b(open[\s-]?source repo|github repo|github search|starter repo|public repo|verilog repo|repositories)\b/i.test(prompt)) {
+    const q = extractResearchQuery(prompt, /\b(open[\s-]?source|github|repos?|repositories|starter|public|search|scout)\b/gi) || 'ai agent';
+    integrationTasks.push(
+      searchPublicGitHubRepos(q, 4)
+        .then((repos) =>
+          repos.length === 0
+            ? null
+            : {
+                provider: 'github_public',
+                label: `GitHub Public · ${q}`,
+                text: 'Live GitHub public repositories:\n' + repos.map((r) => `- ${r.fullName} (${r.language || 'code'}, ★${r.stars.toLocaleString()}): ${r.description || 'No description'} ${r.htmlUrl}`).join('\n'),
+              }
+        )
+        .catch(() => null)
+    );
+  }
+
+  if (/\b(dev\.to|devto|tutorial|tutorials|coding guide|blog post)\b/i.test(prompt)) {
+    const q = extractResearchQuery(prompt, /\b(dev\.to|devto|tutorials?|coding\s+guides?|blog\s+posts?|curator)\b/gi) || 'ai';
+    integrationTasks.push(
+      searchDevToArticles(q.split(/\s+/)[0] || 'ai', 4)
+        .then((articles) =>
+          articles.length === 0
+            ? null
+            : {
+                provider: 'devto',
+                label: `Dev.to · ${q.split(/\s+/)[0] || 'ai'}`,
+                text: 'Live Dev.to articles:\n' + articles.map((a) => `- ${a.title} by ${a.author} (${a.readingTimeMin} min, ${a.reactions} reactions) ${a.url}`).join('\n'),
+              }
+        )
+        .catch(() => null)
+    );
+  }
+
+  if (/\b(stack\s*overflow|stackoverflow|stack\s*trace|syntax error|runtime error|typeerror|referenceerror|fix error)\b/i.test(prompt)) {
+    const q = extractResearchQuery(prompt, /\b(stack\s*overflow|stackoverflow|fix|finder|answer|error|bug)\b/gi) || 'typescript';
+    integrationTasks.push(
+      searchStackOverflow(q, 4)
+        .then((items) =>
+          items.length === 0
+            ? null
+            : {
+                provider: 'stackexchange',
+                label: `Stack Overflow · ${q}`,
+                text: 'Live Stack Overflow Q&A:\n' + items.map((i) => `- ${i.title} (score ${i.score}, ${i.answerCount} answers${i.isAnswered ? ', answered' : ''}) ${i.url}`).join('\n'),
+              }
+        )
+        .catch(() => null)
+    );
+  }
+
+  if (/\b(npm|package|packages|library|libraries|dependency|dependencies)\b/i.test(prompt)) {
+    const q = extractResearchQuery(prompt, /\b(npm|packages?|librar(?:y|ies)|dependenc(?:y|ies)|registry|auditor|install)\b/gi) || 'react';
+    integrationTasks.push(
+      searchNpmPackages(q, 4)
+        .then((pkgs) =>
+          pkgs.length === 0
+            ? null
+            : {
+                provider: 'npm_registry',
+                label: `npm · ${q}`,
+                text: 'Live npm Registry packages:\n' + pkgs.map((p) => `- ${p.name}@${p.version} (score ${p.weeklyScore}): ${p.description} ${p.url}`).join('\n'),
+              }
+        )
+        .catch(() => null)
+    );
+  }
+
+  if (/\b(open\s*library|textbook|textbooks|book|books|reading list|literature review)\b/i.test(prompt)) {
+    const q = extractResearchQuery(prompt, /\b(open\s*library|textbooks?|books?|reading\s+list|literature\s+review|finder)\b/gi) || 'electronics';
+    integrationTasks.push(
+      searchOpenLibrary(q, 4)
+        .then((books) =>
+          books.length === 0
+            ? null
+            : {
+                provider: 'open_library',
+                label: `Open Library · ${q}`,
+                text: 'Live Open Library books:\n' + books.map((b) => `- ${b.title} (${b.firstPublishYear ?? 'n/a'}) by ${b.authors.join(', ') || 'Unknown'} ${b.url}`).join('\n'),
+              }
+        )
+        .catch(() => null)
+    );
+  }
+
+  const fxMatch = prompt.match(/\b(\d+(?:\.\d+)?)\s*(usd|inr|eur|gbp|jpy|sgd|aud|cad)\b/i);
+  if (fxMatch || /\b(exchange rate|currency|fx rate|usd to inr|inr to usd|eur to inr|quote builder|pricing converter)\b/i.test(prompt)) {
+    const amount = fxMatch ? Number(fxMatch[1]) : 1;
+    const base = fxMatch ? fxMatch[2].toUpperCase() : /\binr to usd\b/i.test(prompt) ? 'INR' : 'USD';
+    integrationTasks.push(
+      getFrankfurterRates(base, amount, ['INR', 'USD', 'EUR', 'GBP', 'SGD'])
+        .then((fx) => ({
+          provider: 'frankfurter',
+          label: `Frankfurter FX · ${fx.amount} ${fx.base}`,
+          text: `Live Frankfurter FX Rates (${fx.date}) for ${fx.amount} ${fx.base}: ${fx.rates
+            .map((r) => `${r.value} ${r.currency}`)
+            .join(', ')}`,
+        }))
+        .catch(() => null)
+    );
+  }
+
+  const dictMatch = prompt.match(/\b(?:define|meaning of|dictionary|definition of)\s+["']?([a-zA-Z-]{2,32})["']?/i);
+  if (dictMatch?.[1]) {
+    const word = dictMatch[1].trim();
+    integrationTasks.push(
+      lookupDictionaryWord(word)
+        .then((entry) => ({
+          provider: 'dictionary',
+          label: `Dictionary · ${entry.word}`,
+          text: `Live Dictionary entry for "${entry.word}"${entry.phonetic ? ` (${entry.phonetic})` : ''}:\n${entry.meanings
+            .map((m) => `- (${m.partOfSpeech}) ${m.definition}${m.example ? ` — e.g. "${m.example}"` : ''}`)
+            .join('\n')}`,
+        }))
         .catch(() => null)
     );
   }
