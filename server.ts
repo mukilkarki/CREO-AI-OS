@@ -7,17 +7,30 @@ import { z } from 'zod';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { getModelCatalog, getProvider } from './src/server/providers/registry.ts';
 import { runStatelessOrchestration } from './src/server/orchestrator/stateless.ts';
-import { generateLeelaReply, synthesizeLeelaSpeechStateless } from './src/server/leela/stateless.ts';
+import {
+  generateLeelaReply,
+  synthesizeLeelaSpeechStateless,
+  synthesizeVoiceSpeechStateless,
+} from './src/server/leela/stateless.ts';
 import {
   createCalendarEvent,
+  createGoogleDoc,
+  createGoogleForm,
+  createGooglePresentation,
+  createGoogleSheet,
   createGoogleTask,
   createMeetSpace,
   listDriveFiles,
   listDriveFilesByMime,
+  listGoogleFormResponses,
   listGoogleTasks,
   listMeetConferences,
   listRecentGmailMessages,
   listUpcomingCalendarEvents,
+  readGoogleDoc,
+  readGoogleForm,
+  readGooglePresentation,
+  readGoogleSheet,
   sendGmailMessage,
 } from './src/server/integrations/googleWorkspace.ts';
 import { INTEGRATION_CATALOG, resolveIntegrationStatus } from './src/server/integrations/catalog.ts';
@@ -79,6 +92,7 @@ const chatStreamSchema = z.object({
   selectedAgentId: z.number().int().positive().nullable().optional(),
   selectedAgentIds: z.array(z.number().int().positive()).max(3).optional(),
   voiceMode: z.boolean().optional(),
+  preferredLanguage: z.enum(['auto', 'tamil', 'english']).optional(),
   dailyTokenLimit: z.number().int().min(1000).max(5000000).default(150000),
   usageTodayTokens: z.number().int().min(0).default(0),
   workspace: z.object({
@@ -169,6 +183,7 @@ app.post('/api/chat/stream', requireAuth, async (req: AuthRequest, res) => {
       selectedAgentIds: parsed.data.selectedAgentIds,
       workspaceToken: req.header('X-Workspace-Token')?.trim() || null,
       voiceMode: parsed.data.voiceMode,
+      preferredLanguage: parsed.data.preferredLanguage,
       meetupContext: parsed.data.meetupContext,
       emit,
     });
@@ -509,6 +524,48 @@ app.get('/api/integrations/docs', requireAuth, async (req: AuthRequest, res) => 
   }
 });
 
+app.get('/api/integrations/docs/:documentId', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Docs is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const documentId = String(req.params.documentId || '').trim();
+  if (!documentId) {
+    res.status(400).json({ error: 'documentId is required.' });
+    return;
+  }
+  try {
+    res.json({ doc: await readGoogleDoc(wsToken, documentId) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to read Google Doc.' });
+  }
+});
+
+app.post('/api/integrations/docs', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Docs is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const parsed = z
+    .object({
+      title: z.string().trim().min(1).max(200),
+      bodyText: z.string().max(20000).optional(),
+      confirmed: z.literal(true),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Google Doc payload or missing confirmation.' });
+    return;
+  }
+  try {
+    res.status(201).json({ doc: await createGoogleDoc(wsToken, parsed.data) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create Google Doc.' });
+  }
+});
+
 app.get('/api/integrations/sheets', requireAuth, async (req: AuthRequest, res) => {
   const wsToken = req.header('X-Workspace-Token')?.trim();
   if (!wsToken) {
@@ -519,6 +576,160 @@ app.get('/api/integrations/sheets', requireAuth, async (req: AuthRequest, res) =
     res.json({ files: await listDriveFilesByMime(wsToken, 'application/vnd.google-apps.spreadsheet', 15) });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to fetch Google Sheets.' });
+  }
+});
+
+app.get('/api/integrations/sheets/:spreadsheetId', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Sheets is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const spreadsheetId = String(req.params.spreadsheetId || '').trim();
+  const range = typeof req.query.range === 'string' ? req.query.range.trim() : undefined;
+  if (!spreadsheetId) {
+    res.status(400).json({ error: 'spreadsheetId is required.' });
+    return;
+  }
+  try {
+    res.json({ sheet: await readGoogleSheet(wsToken, spreadsheetId, range) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to read Google Sheet.' });
+  }
+});
+
+app.post('/api/integrations/sheets', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Sheets is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const parsed = z
+    .object({
+      title: z.string().trim().min(1).max(200),
+      confirmed: z.literal(true),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Google Sheet payload or missing confirmation.' });
+    return;
+  }
+  try {
+    res.status(201).json({ sheet: await createGoogleSheet(wsToken, parsed.data) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create Google Sheet.' });
+  }
+});
+
+app.get('/api/integrations/slides', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Slides is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  try {
+    res.json({ files: await listDriveFilesByMime(wsToken, 'application/vnd.google-apps.presentation', 15) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to fetch Google Slides.' });
+  }
+});
+
+app.get('/api/integrations/slides/:presentationId', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Slides is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const presentationId = String(req.params.presentationId || '').trim();
+  if (!presentationId) {
+    res.status(400).json({ error: 'presentationId is required.' });
+    return;
+  }
+  try {
+    res.json({ presentation: await readGooglePresentation(wsToken, presentationId) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to read Google Presentation.' });
+  }
+});
+
+app.post('/api/integrations/slides', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Slides is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const parsed = z
+    .object({
+      title: z.string().trim().min(1).max(200),
+      confirmed: z.literal(true),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Google Slides payload or missing confirmation.' });
+    return;
+  }
+  try {
+    res.status(201).json({ presentation: await createGooglePresentation(wsToken, parsed.data) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create Google Slides presentation.' });
+  }
+});
+
+app.get('/api/integrations/forms', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Forms is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  try {
+    res.json({ files: await listDriveFilesByMime(wsToken, 'application/vnd.google-apps.form', 15) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to fetch Google Forms.' });
+  }
+});
+
+app.get('/api/integrations/forms/:formId', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Forms is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const formId = String(req.params.formId || '').trim();
+  if (!formId) {
+    res.status(400).json({ error: 'formId is required.' });
+    return;
+  }
+  try {
+    const [form, responses] = await Promise.all([
+      readGoogleForm(wsToken, formId),
+      listGoogleFormResponses(wsToken, formId).catch(() => []),
+    ]);
+    res.json({ form, responses });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to read Google Form.' });
+  }
+});
+
+app.post('/api/integrations/forms', requireAuth, async (req: AuthRequest, res) => {
+  const wsToken = req.header('X-Workspace-Token')?.trim();
+  if (!wsToken) {
+    res.status(401).json({ error: 'Google Forms is not connected yet.', needsWorkspaceScope: true });
+    return;
+  }
+  const parsed = z
+    .object({
+      title: z.string().trim().min(1).max(200),
+      confirmed: z.literal(true),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Google Form payload or missing confirmation.' });
+    return;
+  }
+  try {
+    res.status(201).json({ form: await createGoogleForm(wsToken, parsed.data) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create Google Form.' });
   }
 });
 
@@ -885,6 +1096,29 @@ app.post('/api/leela/tts', requireAuth, async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('Leela TTS error:', err);
     res.status(502).json({ error: err instanceof Error ? err.message : 'Leela voice synthesis is unavailable right now.' });
+  }
+});
+
+app.post('/api/voice/tts', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = z
+    .object({
+      text: z.string().trim().min(1).max(1200),
+      language: z.enum(['auto', 'ta-IN', 'en-IN']).default('auto'),
+      voice: z.enum(['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir']).optional(),
+      tone: z.string().trim().max(80).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid voice synthesis request.' });
+    return;
+  }
+  try {
+    res.json(await synthesizeVoiceSpeechStateless(parsed.data));
+  } catch (err) {
+    console.error('Voice TTS error:', err);
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Voice synthesis is unavailable right now.',
+    });
   }
 });
 

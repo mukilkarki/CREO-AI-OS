@@ -15,9 +15,23 @@ import {
   X,
   Phone,
   Check,
+  Square,
+  Pencil,
+  Mic,
+  MicOff,
+  Volume2,
 } from 'lucide-react';
 import { authFetch } from '../../lib/firebase.ts';
 import { AgentAvatar } from '../../lib/agentVisuals.tsx';
+import { LaunchTargetCard } from '../LaunchTargetCard.tsx';
+import { tryOpenLaunchTarget, type LaunchTarget } from '../../shared/appLauncher.ts';
+import {
+  base64ToAudioBlobUrl,
+  containsTamilScript,
+  detectLanguageFromText,
+  pickBestBrowserVoice,
+  type SpeechLanguagePref,
+} from '../../shared/tamilSpeech.ts';
 import type {
   AgentDTO,
   ApprovalDTO,
@@ -91,6 +105,11 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
   const [loadingList, setLoadingList] = useState(true);
   const [isStreaming, setIsStreaming] = useState(false);
   const isStreamingRef = useRef(false);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const streamReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const lastSentCommandRef = useRef<{ prompt: string; tempMsgId: number } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [stoppedNotice, setStoppedNotice] = useState<string | null>(null);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   const [streamBubbles, setStreamBubbles] = useState<StreamingBubble[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalDTO[]>([]);
@@ -99,6 +118,14 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
   const [extractingMemory, setExtractingMemory] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [liveNotices, setLiveNotices] = useState<string[]>([]);
+  const [streamLaunchTargets, setStreamLaunchTargets] = useState<LaunchTarget[]>([]);
+  const [chatLang, setChatLang] = useState<SpeechLanguagePref>('auto');
+  const [micListening, setMicListening] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<number | null>(null);
+  const micRecRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
+  const chatAudioRef = useRef<HTMLAudioElement | null>(null);
+  const chatAudioUrlRef = useRef<string | null>(null);
+  const chatTtsAbortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [voiceAgentOverride, setVoiceAgentOverride] = useState<AgentDTO | null>(null);
@@ -190,16 +217,19 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
     setInput('');
     setShowModeMenu(false);
     setError(null);
+    setStoppedNotice(null);
     setPlanNotice(null);
     setApprovalStatusBanner(null);
     setMemoryNotice(null);
     setLiveNotices([]);
+    setStreamLaunchTargets([]);
     setStreamBubbles([]);
     isStreamingRef.current = true;
     setIsStreaming(true);
 
+    const tempMsgId = -Date.now();
     const tempUserMsg: MessageDTO = {
-      id: -Date.now(),
+      id: tempMsgId,
       conversationId: activeConvId ?? -1,
       agentId: null,
       role: 'user',
@@ -208,13 +238,18 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
       metadata: {},
       createdAt: new Date().toISOString(),
     };
+    lastSentCommandRef.current = { prompt: promptText, tempMsgId };
     setMessages((prev) => [...prev, tempUserMsg]);
+
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
 
     let targetConvId = activeConvId;
 
     try {
       const res = await authFetch('/api/chat/stream', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({
           workspaceId: activeWorkspace.id,
           conversationId: activeConvId ?? undefined,
@@ -223,8 +258,11 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
           selectedAgentId: runMode === 'single' ? effectiveAgentId : null,
           selectedAgentIds:
             runMode === 'sequential' || runMode === 'parallel' ? effectiveTeamIds : undefined,
+          preferredLanguage: chatLang,
         }),
       });
+
+      if (controller.signal.aborted) return;
 
       if (!res.ok || !res.body) {
         const errJson = await res.json().catch(() => ({}));
@@ -232,12 +270,14 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
       }
 
       const reader = res.body.getReader();
+      streamReaderRef.current = reader;
       const decoder = new TextDecoder();
       let buffer = '';
 
       while (true) {
+        if (controller.signal.aborted) break;
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done || controller.signal.aborted) break;
         buffer += decoder.decode(value, { stream: true });
 
         const parts = buffer.split(/\r?\n\r?\n/);
@@ -303,6 +343,15 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
                     b.runId === event.runId ? { ...b, done: true, error: event.error } : b
                   )
                 );
+              } else if (event.type === 'launch_target' && event.target) {
+                const target = event.target as LaunchTarget;
+                setStreamLaunchTargets((prev) =>
+                  prev.some((t) => t.url === target.url) ? prev : [...prev, target]
+                );
+                setLiveNotices((prev) =>
+                  prev.includes(`Opening ${target.name}`) ? prev : [...prev, `Opening ${target.name}`]
+                );
+                tryOpenLaunchTarget(target);
               } else if (event.type === 'integration_used' && event.label) {
                 setLiveNotices((prev) =>
                   prev.includes(`Live: ${event.label}`) ? prev : [...prev, `Live: ${event.label}`]
@@ -327,20 +376,239 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
         }
       }
 
+      if (controller.signal.aborted) return;
+
       if (targetConvId) {
         await loadConversations(true);
         await loadMessages(targetConvId);
       }
       setStreamBubbles([]);
+      setStreamLaunchTargets([]);
       onActivityCompleted();
     } catch (err) {
+      if (controller.signal.aborted || (err as Error)?.name === 'AbortError') {
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Unable to send message.');
       setStreamBubbles([]);
     } finally {
-      isStreamingRef.current = false;
-      setIsStreaming(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        streamReaderRef.current = null;
+        isStreamingRef.current = false;
+        setIsStreaming(false);
+        lastSentCommandRef.current = null;
+      }
     }
   };
+
+  const focusComposerWithText = (text: string) => {
+    setInput(text);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = text.length;
+      el.setSelectionRange(len, len);
+    });
+  };
+
+  const handleStopGeneration = () => {
+    const controller = streamAbortRef.current;
+    const reader = streamReaderRef.current;
+    const stopped = lastSentCommandRef.current;
+
+    streamAbortRef.current = null;
+    streamReaderRef.current = null;
+    lastSentCommandRef.current = null;
+    isStreamingRef.current = false;
+    setIsStreaming(false);
+    setStreamBubbles([]);
+    setPlanNotice(null);
+    setError(null);
+
+    if (stopped) {
+      setMessages((prev) => prev.filter((m) => m.id !== stopped.tempMsgId));
+      focusComposerWithText(stopped.prompt);
+      setStoppedNotice('Stopped — edit your command below and press Send.');
+    }
+
+    reader?.cancel().catch(() => {});
+    controller?.abort();
+  };
+
+  const stopChatSpeech = () => {
+    chatTtsAbortRef.current?.abort();
+    chatTtsAbortRef.current = null;
+    if (chatAudioRef.current) {
+      try {
+        chatAudioRef.current.pause();
+        chatAudioRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      chatAudioRef.current = null;
+    }
+    if (chatAudioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(chatAudioUrlRef.current);
+      } catch {
+        // ignore
+      }
+      chatAudioUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setSpeakingMsgId(null);
+  };
+
+  const handleSpeakMessage = async (msgId: number, text: string) => {
+    if (speakingMsgId === msgId) {
+      stopChatSpeech();
+      return;
+    }
+    stopChatSpeech();
+    const clean = text
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/[*_`#]+/g, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .trim()
+      .slice(0, 1100);
+    if (!clean) return;
+
+    const isTamil =
+      chatLang === 'tamil' ||
+      containsTamilScript(clean) ||
+      detectLanguageFromText(clean) === 'tanglish';
+    const langCode: 'ta-IN' | 'en-IN' = isTamil ? 'ta-IN' : 'en-IN';
+    setSpeakingMsgId(msgId);
+    const ctrl = new AbortController();
+    chatTtsAbortRef.current = ctrl;
+
+    try {
+      const res = await authFetch('/api/voice/tts', {
+        method: 'POST',
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          text: clean,
+          language: langCode,
+          voice: isTamil ? 'Kore' : 'Zephyr',
+        }),
+      });
+      if (ctrl.signal.aborted) return;
+      if (res.ok) {
+        const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+        if (data.audioBase64 && !ctrl.signal.aborted) {
+          const url = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+          chatAudioUrlRef.current = url;
+          const audio = new Audio(url);
+          audio.preservesPitch = true;
+          chatAudioRef.current = audio;
+          audio.onended = () => stopChatSpeech();
+          audio.onerror = () => stopChatSpeech();
+          await audio.play();
+          return;
+        }
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const utter = new SpeechSynthesisUtterance(clean);
+        const voice = pickBestBrowserVoice(window.speechSynthesis.getVoices(), langCode);
+        if (voice) utter.voice = voice;
+        utter.lang = langCode;
+        utter.onend = () => setSpeakingMsgId(null);
+        utter.onerror = () => setSpeakingMsgId(null);
+        window.speechSynthesis.speak(utter);
+      } else {
+        setSpeakingMsgId(null);
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setSpeakingMsgId(null);
+    } finally {
+      if (chatTtsAbortRef.current === ctrl) chatTtsAbortRef.current = null;
+    }
+  };
+
+  const handleToggleChatMic = () => {
+    if (micListening) {
+      try {
+        micRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setMicListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: { length: number; [i: number]: { [a: number]: { transcript: string } } } }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: { length: number; [i: number]: { [a: number]: { transcript: string } } } }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) {
+      setError('Voice input is not supported in this browser.');
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.lang =
+        chatLang === 'tamil'
+          ? 'ta-IN'
+          : chatLang === 'english'
+          ? 'en-IN'
+          : navigator.language?.startsWith('ta')
+          ? 'ta-IN'
+          : 'en-IN';
+      rec.onresult = (ev) => {
+        const transcript = ev.results[ev.results.length - 1]?.[0]?.transcript?.trim();
+        if (transcript) {
+          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = () => setMicListening(false);
+      rec.onend = () => setMicListening(false);
+      micRecRef.current = rec;
+      rec.start();
+      setMicListening(true);
+    } catch {
+      setMicListening(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      streamReaderRef.current?.cancel().catch(() => {});
+      streamAbortRef.current?.abort();
+      micRecRef.current?.abort();
+      stopChatSpeech();
+    };
+  }, []);
 
   useEffect(() => {
     if (initialPrompt && !isStreamingRef.current) {
@@ -890,36 +1158,75 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
           {messages.map((msg) => {
             if (msg.role === 'user') {
               return (
-                <div key={msg.id} className="flex justify-end">
+                <div key={msg.id} className="group flex items-end justify-end gap-2">
+                  {!isStreaming && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        focusComposerWithText(msg.content);
+                        setStoppedNotice('Editing command — update and press Send.');
+                      }}
+                      title="Edit command"
+                      aria-label="Edit command"
+                      className="mb-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#7F9187] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-[#1E2A23] hover:text-[#EBF2EE] transition-all"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <div className="max-w-[80%] rounded-2xl bg-[#21382B] px-4 py-3 text-[14px] text-[#EBF5EF] whitespace-pre-wrap">
                     {msg.content}
                   </div>
                 </div>
               );
             }
-            const meta = (msg.metadata ?? {}) as { agentName?: string; roleTitle?: string };
+            const meta = (msg.metadata ?? {}) as {
+              agentName?: string;
+              roleTitle?: string;
+              launchTarget?: LaunchTarget;
+            };
             const ag = getAgent(msg.agentId);
+            const isSpeakingThis = speakingMsgId === msg.id;
             return (
               <div key={msg.id} className="flex items-start gap-3 max-w-[90%]">
                 <AgentAvatar agent={ag} size="sm" className="mt-1" />
-                <div className="flex-1 min-w-0 rounded-2xl border border-[#25312B] bg-[#171F1B] px-5 py-4">
-                  <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[#8FA097]">
-                    <span className="font-display font-semibold text-[#5BE49B]">
-                      {meta.agentName || ag?.name || 'CREO Core'}
-                    </span>
-                    {meta.roleTitle && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{meta.roleTitle}</span>
-                      </>
-                    )}
-                    {msg.modelUsed && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-[11px] text-[#6F8277]">{msg.modelUsed}</span>
-                      </>
-                    )}
+                <div className="flex-1 min-w-0 rounded-2xl border border-[#25312B] bg-[#171F1B] px-5 py-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#8FA097]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display font-semibold text-[#5BE49B]">
+                        {meta.agentName || ag?.name || 'CREO Core'}
+                      </span>
+                      {meta.roleTitle && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{meta.roleTitle}</span>
+                        </>
+                      )}
+                      {msg.modelUsed && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-[11px] text-[#6F8277]">{msg.modelUsed}</span>
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleSpeakMessage(msg.id, msg.content)}
+                      title={isSpeakingThis ? 'Stop speaking' : 'Listen aloud (natural Tamil / English)'}
+                      aria-label={isSpeakingThis ? 'Stop speaking' : 'Listen aloud'}
+                      className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors ${
+                        isSpeakingThis
+                          ? 'border-[#4ADE80]/50 bg-[#21382B] text-[#5BE49B]'
+                          : 'border-[#28352E] bg-[#121916] text-[#8FA097] hover:text-[#EBF2EE]'
+                      }`}
+                    >
+                      {isSpeakingThis ? (
+                        <Square className="w-3 h-3 fill-current" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
                   </div>
+                  {meta.launchTarget && <LaunchTargetCard target={meta.launchTarget} compact />}
                   <MarkdownText content={msg.content} />
                 </div>
               </div>
@@ -987,6 +1294,14 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
             </div>
           ))}
 
+          {streamLaunchTargets.length > 0 && (
+            <div className="space-y-2 max-w-md">
+              {streamLaunchTargets.map((target) => (
+                <LaunchTargetCard key={target.url} target={target} compact />
+              ))}
+            </div>
+          )}
+
           {liveNotices.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {liveNotices.map((note) => (
@@ -1025,10 +1340,28 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (isStreaming) {
+              handleStopGeneration();
+              return;
+            }
             void handleSend();
           }}
-          className="px-4 pb-4 pt-2 sm:px-6"
+          className="px-4 pb-4 pt-2 sm:px-6 space-y-2"
         >
+          {stoppedNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-200">
+              <span>{stoppedNotice}</span>
+              <button
+                type="button"
+                onClick={() => setStoppedNotice(null)}
+                aria-label="Dismiss notice"
+                className="text-amber-200/70 hover:text-amber-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <div className="relative flex items-end gap-2 rounded-2xl border border-[#2A3830] bg-[#18201C] px-3 py-2.5 shadow-sm focus-within:border-[#4ADE80]/50">
             <button
               type="button"
@@ -1040,18 +1373,63 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
             </button>
 
             <textarea
+              ref={textareaRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                if (stoppedNotice) setStoppedNotice(null);
+              }}
               onKeyDown={(e) => {
+                if (e.key === 'Escape' && isStreaming) {
+                  e.preventDefault();
+                  handleStopGeneration();
+                  return;
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  void handleSend();
+                  if (!isStreaming) void handleSend();
                 }
               }}
-              rows={1}
-              placeholder="Message CREO Agent..."
-              className="flex-1 resize-none bg-transparent py-2 text-sm text-[#EBF2EE] placeholder:text-[#788A80] focus:outline-none max-h-36"
+              rows={stoppedNotice && input.includes('\n') ? Math.min(5, input.split('\n').length) : 1}
+              placeholder={isStreaming ? 'Processing... click Stop to edit command' : 'Message CREO Agent...'}
+              className="flex-1 resize-none bg-transparent py-2 text-sm text-[#EBF2EE] placeholder:text-[#788A80] focus:outline-none max-h-36 overflow-y-auto"
             />
+
+            {/* Language Cycle (Auto / தமிழ் / EN) + Voice Input Mic */}
+            <button
+              type="button"
+              onClick={() =>
+                setChatLang((cur) => (cur === 'auto' ? 'tamil' : cur === 'tamil' ? 'english' : 'auto'))
+              }
+              title="Switch voice & reply language (Auto / Tamil / English)"
+              className={`hidden sm:inline-flex h-8 shrink-0 items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                chatLang === 'tamil'
+                  ? 'border-[#4ADE80]/45 bg-[#21382B] text-[#5BE49B]'
+                  : 'border-[#2B3931] bg-[#141C18] text-[#9FB0A6] hover:text-white'
+              }`}
+            >
+              {chatLang === 'tamil' ? 'தமிழ்' : chatLang === 'english' ? 'EN' : 'Auto'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleChatMic}
+              aria-label={micListening ? 'Stop voice input' : 'Speak command'}
+              title={
+                micListening
+                  ? 'Listening... tap to stop'
+                  : chatLang === 'tamil'
+                  ? 'Speak in Tamil'
+                  : 'Speak command (English / Tamil)'
+              }
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                micListening
+                  ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/60 animate-pulse'
+                  : 'text-[#9FB0A6] hover:bg-[#233029] hover:text-[#5BE49B]'
+              }`}
+            >
+              {micListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
 
             {/* Mode Dropdown */}
             <div className="relative shrink-0">
@@ -1088,18 +1466,27 @@ export const MessengerView: React.FC<MessengerViewProps> = ({
               )}
             </div>
 
-            <button
-              type="submit"
-              disabled={isStreaming || !input.trim()}
-              aria-label="Send message"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#D7F2DE] text-[#0C1A12] hover:bg-[#C3E9CE] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {isStreaming ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={handleStopGeneration}
+                aria-label="Stop processing and edit command"
+                title="Stop & edit command (Esc)"
+                className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-rose-400/50 bg-rose-500/20 px-3 text-xs font-semibold text-rose-100 hover:bg-rose-500/30 transition-colors"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                aria-label="Send message"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#D7F2DE] text-[#0C1A12] hover:bg-[#C3E9CE] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
                 <Send className="w-4 h-4" />
-              )}
-            </button>
+              </button>
+            )}
           </div>
         </form>
       </section>

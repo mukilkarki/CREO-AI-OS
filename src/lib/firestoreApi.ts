@@ -1,6 +1,7 @@
 import type { Auth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import { INTEGRATION_MAP } from '../shared/integrationCatalog.ts';
+import type { LaunchTarget } from '../shared/appLauncher.ts';
 import type { LeelaMessageDTO, LeelaStickerKey } from '../shared/leela.ts';
 import { LEELA_STICKERS } from '../shared/leela.ts';
 import type {
@@ -104,6 +105,9 @@ function mapServerLeelaRow(m: {
       rawSticker && VALID_LEELA_STICKERS.has(rawSticker)
         ? (rawSticker as LeelaStickerKey)
         : undefined,
+    ...(meta['launchTarget'] && typeof meta['launchTarget'] === 'object'
+      ? { launchTarget: meta['launchTarget'] as LaunchTarget }
+      : {}),
     createdAt: m.createdAt,
   };
 }
@@ -446,6 +450,7 @@ export async function handleAuthenticatedApiRequest(
 
       const serverRes = await rawServerFetch(auth, workspaceAccessToken, '/api/chat/stream', {
         method: 'POST',
+        signal: init.signal,
         body: JSON.stringify({
           ...body,
           conversationId,
@@ -473,17 +478,22 @@ export async function handleAuthenticatedApiRequest(
 
       const convIdFinal = conversationId;
       const wsMode = workspace.mode;
+      let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           const reader = serverRes.body!.getReader();
+          activeReader = reader;
           const decoder = new TextDecoder();
           const encoder = new TextEncoder();
           let buffer = '';
           let lastAssistantText = '';
+          let lastLaunchTarget: LaunchTarget | null = null;
 
           const processEvent = async (evt: Record<string, unknown>) => {
             const type = evt['type'];
-            if (type === 'agent_done') {
+            if (type === 'launch_target' && evt['target'] && typeof evt['target'] === 'object') {
+              lastLaunchTarget = evt['target'] as LaunchTarget;
+            } else if (type === 'agent_done') {
               const content = String(evt['content'] ?? '');
               const agentId = Number(evt['agentId'] ?? 0);
               const agentName = String(evt['agentName'] ?? 'Agent');
@@ -504,6 +514,7 @@ export async function handleAuthenticatedApiRequest(
                       executionMode: execMode,
                       agentName,
                       ...(body['voiceMode'] ? { voiceCall: true } : {}),
+                      ...(lastLaunchTarget ? { launchTarget: lastLaunchTarget } : {}),
                     },
                   }),
                   createAgentRunDoc(db, auth, {
@@ -646,8 +657,22 @@ export async function handleAuthenticatedApiRequest(
             }
             controller.close();
           } catch (err) {
+            if (init.signal?.aborted || (err as Error)?.name === 'AbortError') {
+              try {
+                controller.close();
+              } catch {
+                // already closed
+              }
+              return;
+            }
             controller.error(err);
+          } finally {
+            activeReader = null;
           }
+        },
+        cancel() {
+          activeReader?.cancel().catch(() => {});
+          activeReader = null;
         },
       });
 
@@ -951,6 +976,7 @@ export async function handleAuthenticatedApiRequest(
 
       const res = await rawServerFetch(auth, workspaceAccessToken, path, {
         method: 'POST',
+        signal: init.signal,
         body: JSON.stringify({
           ...body,
           displayName: profile.displayName,
@@ -961,8 +987,18 @@ export async function handleAuthenticatedApiRequest(
         }),
       });
       if (!res.ok) return res;
+      if (init.signal?.aborted) {
+        return jsonResponse({ aborted: true }, 499);
+      }
       const data = await res.json();
+      if (init.signal?.aborted) {
+        return jsonResponse({ aborted: true }, 499);
+      }
 
+      const launchTarget =
+        data.launchTarget && typeof data.launchTarget === 'object'
+          ? (data.launchTarget as LaunchTarget)
+          : undefined;
       const savedReply = await createMessageDoc(db, auth, {
         conversationId: conv.id,
         role: 'assistant',
@@ -972,6 +1008,7 @@ export async function handleAuthenticatedApiRequest(
           source: 'leela',
           emotion: data.emotion ?? 'caring',
           sticker: data.sticker ?? 'caring',
+          ...(launchTarget ? { launchTarget } : {}),
         },
       });
       await updateConversationMeta(db, auth, conv.id, {});
@@ -987,6 +1024,7 @@ export async function handleAuthenticatedApiRequest(
         conversationId: conv.id,
         userMessage: mapServerLeelaRow(savedUser),
         replyMessage: mapServerLeelaRow(savedReply),
+        ...(launchTarget ? { launchTarget } : {}),
       });
     }
     if (path === '/api/leela/tts' && method === 'POST') {

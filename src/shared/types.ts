@@ -141,6 +141,8 @@ export type IntegrationProvider =
   | 'google_drive'
   | 'google_docs'
   | 'google_sheets'
+  | 'google_slides'
+  | 'google_forms'
   | 'google_meet'
   | 'google_tasks'
   | 'google_keep'

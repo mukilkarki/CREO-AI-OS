@@ -36,8 +36,8 @@ import {
   RECOMMENDED_LOCAL_MODELS,
   saveBridgeUrl,
   saveLocalModelConfig,
+  buildTermuxSetupCommands,
   sendTermuxAction,
-  TERMUX_SETUP_COMMANDS,
   testLocalModelEndpoint,
   type LocalChatMessage,
   type LocalModelConfig,
@@ -96,6 +96,9 @@ export const MobileControlPanel: React.FC<{ defaultTab?: PanelTab }> = ({
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const snapshot = loadOfflineSnapshot();
+  const termuxSetupCommands = buildTermuxSetupCommands(
+    typeof window !== 'undefined' ? window.location.origin : undefined
+  );
 
   useEffect(() => {
     setTab(defaultTab);
@@ -607,7 +610,7 @@ export const MobileControlPanel: React.FC<{ defaultTab?: PanelTab }> = ({
                 </a>
                 <button
                   type="button"
-                  onClick={() => void copyText('termux-cmd', TERMUX_SETUP_COMMANDS)}
+                  onClick={() => void copyText('termux-cmd', termuxSetupCommands)}
                   className="inline-flex items-center gap-1 rounded-full border border-[#2C3A32] px-3 py-1 text-[11px] text-[#CFE0D6] hover:border-[#4ADE80]/40"
                 >
                   {copiedId === 'termux-cmd' ? (
@@ -619,8 +622,12 @@ export const MobileControlPanel: React.FC<{ defaultTab?: PanelTab }> = ({
                 </button>
               </div>
             </div>
+            <p className="text-[11px] text-[#8FA097]">
+              Replace any older <code className="font-mono text-[#CFE0D6]">termux_bridge.py</code>{' '}
+              in Termux with the latest download above, then restart it.
+            </p>
             <pre className="overflow-x-auto rounded-lg bg-[#0A0F0D] p-3 text-[11px] font-mono text-[#B7E1C6] leading-relaxed">
-              {TERMUX_SETUP_COMMANDS}
+              {termuxSetupCommands}
             </pre>
           </div>
         </div>

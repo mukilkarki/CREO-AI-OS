@@ -38,6 +38,13 @@ import {
   searchWikipedia,
 } from '../integrations/publicApis.ts';
 
+import { detectLaunchCommand, type LaunchTarget } from '../../shared/appLauncher.ts';
+import {
+  getTamilSystemDirective,
+  shouldReplyInTamil,
+  type SpeechLanguagePref,
+} from '../../shared/tamilSpeech.ts';
+
 export type StatelessSseEvent =
   | { type: 'meta'; conversationId: number; mode: OrchestrationMode }
   | { type: 'plan'; strategy: 'single' | 'sequential' | 'parallel'; reasoning: string; agentSlugs: string[] }
@@ -66,6 +73,7 @@ export type StatelessSseEvent =
       taskTitle?: string;
       taskDescription?: string;
     }
+  | { type: 'launch_target'; target: LaunchTarget }
   | { type: 'approval_created'; approval: Record<string, unknown> }
   | { type: 'usage_event'; usage: Record<string, unknown> }
   | { type: 'done'; messagesSaved: number }
@@ -181,6 +189,7 @@ export async function runStatelessOrchestration(params: {
   selectedAgentIds?: number[];
   workspaceToken?: string | null;
   voiceMode?: boolean;
+  preferredLanguage?: SpeechLanguagePref;
   meetupContext?: {
     topic?: string;
     otherAgents?: string[];
@@ -205,6 +214,7 @@ export async function runStatelessOrchestration(params: {
     selectedAgentIds,
     workspaceToken,
     voiceMode = false,
+    preferredLanguage = 'auto',
     meetupContext,
     emit,
   } = params;
@@ -229,7 +239,15 @@ export async function runStatelessOrchestration(params: {
   let contextBlock = formatContextBlock(workspace.name, workspace.mode, memories, documents);
   const shouldSaveUserMsg = meetupContext?.saveUserMessage !== false;
 
-  const directTaskTitle = shouldSaveUserMsg ? extractDirectTaskTitle(prompt) : null;
+  const launchTarget = shouldSaveUserMsg ? detectLaunchCommand(prompt) : null;
+  if (launchTarget) {
+    emit({ type: 'launch_target', target: launchTarget });
+    contextBlock += `\n\nDIRECT ACTION COMPLETED: You are opening ${launchTarget.kind === 'app' ? 'the app' : 'the website'} "${launchTarget.name}" (${launchTarget.url}) for the user right now. A clickable "Open" button is shown alongside your reply. Confirm this briefly and naturally in the user's language (if Tamil, confirm warmly in natural Tamil script).`;
+  }
+
+  const replyInTamil = shouldReplyInTamil(prompt, preferredLanguage);
+
+  const directTaskTitle = !launchTarget && shouldSaveUserMsg ? extractDirectTaskTitle(prompt) : null;
   if (directTaskTitle) {
     emit({
       type: 'action_executed',
@@ -781,7 +799,8 @@ export async function runStatelessOrchestration(params: {
           ? '\n\nLIVE VOICE CALL (DEEP WORK MODE): Give a sharp, accurate, high-value spoken answer with concrete specifics and next steps (up to 4 to 6 crisp natural sentences). Avoid markdown symbols or robotic filler.'
           : '\n\nLIVE VOICE CALL STYLE: Respond like a warm, sharp real person on a phone call. Use 1 to 2 short, natural spoken sentences (under 30 words). Use contractions. Never use markdown, bullet lists, headings, emojis, or robotic filler. Jump straight into the answer.'
         : '';
-    const systemInstruction = `${agent.systemInstruction}\n\n${contextBlock}\n\nSafety guardrail: You must never claim to have sent emails, deleted tasks, or modified external calendars directly. Always present drafts or plans for human approval.${voiceStyleSuffix}${meetupSuffix}`;
+    const tamilSuffix = replyInTamil ? `\n\n${getTamilSystemDirective(voiceMode)}` : '';
+    const systemInstruction = `${agent.systemInstruction}\n\n${contextBlock}\n\nSafety guardrail: You must never claim to have sent emails, deleted tasks, or modified external calendars directly. Always present drafts or plans for human approval.${voiceStyleSuffix}${meetupSuffix}${tamilSuffix}`;
 
     try {
       const response = streamToClient

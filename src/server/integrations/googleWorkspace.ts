@@ -480,3 +480,408 @@ export async function deleteDriveFile(accessToken: string, fileId: string): Prom
   }
 }
 
+// ---------------- Google Docs (docs.googleapis.com) ----------------
+export interface GoogleDocDetail {
+  documentId: string;
+  title: string;
+  text: string;
+  url: string;
+}
+
+function extractDocText(content: Array<Record<string, unknown>> | undefined): string {
+  if (!Array.isArray(content)) return '';
+  const chunks: string[] = [];
+  for (const el of content) {
+    const paragraph = el['paragraph'] as { elements?: Array<{ textRun?: { content?: string } }> } | undefined;
+    if (paragraph?.elements) {
+      const line = paragraph.elements.map((pe) => pe.textRun?.content ?? '').join('');
+      if (line) chunks.push(line);
+    }
+    const table = el['table'] as { tableRows?: Array<{ tableCells?: Array<{ content?: Array<Record<string, unknown>> }> }> } | undefined;
+    if (table?.tableRows) {
+      for (const row of table.tableRows) {
+        const cellTexts = (row.tableCells ?? []).map((cell) => extractDocText(cell.content).trim());
+        chunks.push(cellTexts.join(' | ') + '\n');
+      }
+    }
+  }
+  return chunks.join('');
+}
+
+export async function readGoogleDoc(accessToken: string, documentId: string): Promise<GoogleDocDetail> {
+  const safeId = encodeURIComponent(documentId.trim());
+  const res = await fetch(`https://docs.googleapis.com/v1/documents/${safeId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Docs access denied or expired. Reconnect Google Workspace.'
+        : `Google Docs API error (${res.status}).`
+    );
+  }
+  const doc = (await res.json()) as {
+    documentId: string;
+    title?: string;
+    body?: { content?: Array<Record<string, unknown>> };
+  };
+  return {
+    documentId: doc.documentId,
+    title: doc.title || '(Untitled Doc)',
+    text: extractDocText(doc.body?.content).trim().slice(0, 12000),
+    url: `https://docs.google.com/document/d/${encodeURIComponent(doc.documentId)}/edit`,
+  };
+}
+
+export async function createGoogleDoc(
+  accessToken: string,
+  params: { title: string; bodyText?: string }
+): Promise<GoogleDocDetail> {
+  const createRes = await fetch('https://docs.googleapis.com/v1/documents', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ title: params.title }),
+  });
+  if (!createRes.ok) {
+    throw new Error(
+      createRes.status === 401 || createRes.status === 403
+        ? 'Google Docs write access denied. Reconnect Google Workspace.'
+        : `Failed to create Google Doc (${createRes.status}).`
+    );
+  }
+  const created = (await createRes.json()) as { documentId: string; title?: string };
+  const bodyText = params.bodyText?.trim() ?? '';
+  if (bodyText) {
+    await fetch(
+      `https://docs.googleapis.com/v1/documents/${encodeURIComponent(created.documentId)}:batchUpdate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requests: [
+            {
+              insertText: {
+                location: { index: 1 },
+                text: bodyText,
+              },
+            },
+          ],
+        }),
+      }
+    );
+  }
+  return {
+    documentId: created.documentId,
+    title: created.title || params.title,
+    text: bodyText,
+    url: `https://docs.google.com/document/d/${encodeURIComponent(created.documentId)}/edit`,
+  };
+}
+
+// ---------------- Google Sheets (sheets.googleapis.com) ----------------
+export interface GoogleSheetDetail {
+  spreadsheetId: string;
+  title: string;
+  sheetNames: string[];
+  activeSheet: string;
+  values: string[][];
+  url: string;
+}
+
+export async function readGoogleSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  requestedRange?: string
+): Promise<GoogleSheetDetail> {
+  const safeId = encodeURIComponent(spreadsheetId.trim());
+  const metaRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?fields=spreadsheetId,properties.title,sheets.properties.title`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (!metaRes.ok) {
+    throw new Error(
+      metaRes.status === 401 || metaRes.status === 403
+        ? 'Google Sheets access denied or expired. Reconnect Google Workspace.'
+        : `Google Sheets API error (${metaRes.status}).`
+    );
+  }
+  const meta = (await metaRes.json()) as {
+    spreadsheetId: string;
+    properties?: { title?: string };
+    sheets?: Array<{ properties?: { title?: string } }>;
+  };
+  const sheetNames = (meta.sheets ?? [])
+    .map((s) => s.properties?.title)
+    .filter((t): t is string => Boolean(t));
+  const firstSheet = sheetNames[0] ?? 'Sheet1';
+  const range = requestedRange?.trim() || `'${firstSheet.replace(/'/g, "''")}'!A1:J30`;
+
+  const valRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodeURIComponent(range)}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  const valuesJson = valRes.ok
+    ? ((await valRes.json()) as { values?: unknown[][] })
+    : { values: [] };
+
+  const values = (valuesJson.values ?? []).map((row) => row.map((cell) => String(cell ?? '')));
+  return {
+    spreadsheetId: meta.spreadsheetId,
+    title: meta.properties?.title || '(Untitled Sheet)',
+    sheetNames,
+    activeSheet: firstSheet,
+    values,
+    url: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(meta.spreadsheetId)}/edit`,
+  };
+}
+
+export async function createGoogleSheet(
+  accessToken: string,
+  params: { title: string }
+): Promise<{ spreadsheetId: string; title: string; url: string }> {
+  const res = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      properties: { title: params.title },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Sheets write access denied. Reconnect Google Workspace.'
+        : `Failed to create Google Sheet (${res.status}).`
+    );
+  }
+  const created = (await res.json()) as {
+    spreadsheetId: string;
+    properties?: { title?: string };
+    spreadsheetUrl?: string;
+  };
+  return {
+    spreadsheetId: created.spreadsheetId,
+    title: created.properties?.title || params.title,
+    url:
+      created.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${encodeURIComponent(created.spreadsheetId)}/edit`,
+  };
+}
+
+// ---------------- Google Slides (slides.googleapis.com) ----------------
+export interface GoogleSlideSummary {
+  objectId: string;
+  text: string;
+}
+
+export interface GooglePresentationDetail {
+  presentationId: string;
+  title: string;
+  slideCount: number;
+  slides: GoogleSlideSummary[];
+  url: string;
+}
+
+function extractSlideText(pageElements: Array<Record<string, unknown>> | undefined): string {
+  if (!Array.isArray(pageElements)) return '';
+  const pieces: string[] = [];
+  for (const el of pageElements) {
+    const shape = el['shape'] as {
+      text?: { textElements?: Array<{ textRun?: { content?: string } }> };
+    } | undefined;
+    if (shape?.text?.textElements) {
+      const text = shape.text.textElements.map((te) => te.textRun?.content ?? '').join('').trim();
+      if (text) pieces.push(text);
+    }
+  }
+  return pieces.join(' — ');
+}
+
+export async function readGooglePresentation(
+  accessToken: string,
+  presentationId: string
+): Promise<GooglePresentationDetail> {
+  const safeId = encodeURIComponent(presentationId.trim());
+  const res = await fetch(`https://slides.googleapis.com/v1/presentations/${safeId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Slides access denied or expired. Reconnect Google Workspace.'
+        : `Google Slides API error (${res.status}).`
+    );
+  }
+  const data = (await res.json()) as {
+    presentationId: string;
+    title?: string;
+    slides?: Array<{ objectId?: string; pageElements?: Array<Record<string, unknown>> }>;
+  };
+  const slides = (data.slides ?? []).map((s, idx) => ({
+    objectId: s.objectId || `slide-${idx + 1}`,
+    text: extractSlideText(s.pageElements) || '(No text on slide)',
+  }));
+  return {
+    presentationId: data.presentationId,
+    title: data.title || '(Untitled Presentation)',
+    slideCount: slides.length,
+    slides,
+    url: `https://docs.google.com/presentation/d/${encodeURIComponent(data.presentationId)}/edit`,
+  };
+}
+
+export async function createGooglePresentation(
+  accessToken: string,
+  params: { title: string }
+): Promise<{ presentationId: string; title: string; url: string }> {
+  const res = await fetch('https://slides.googleapis.com/v1/presentations', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ title: params.title }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Slides write access denied. Reconnect Google Workspace.'
+        : `Failed to create Google Slides presentation (${res.status}).`
+    );
+  }
+  const created = (await res.json()) as { presentationId: string; title?: string };
+  return {
+    presentationId: created.presentationId,
+    title: created.title || params.title,
+    url: `https://docs.google.com/presentation/d/${encodeURIComponent(created.presentationId)}/edit`,
+  };
+}
+
+// ---------------- Google Forms (forms.googleapis.com) ----------------
+export interface GoogleFormDetail {
+  formId: string;
+  title: string;
+  description: string;
+  responderUri: string;
+  editUrl: string;
+  questions: Array<{ id: string; title: string }>;
+}
+
+export interface GoogleFormResponseSummary {
+  responseId: string;
+  lastSubmittedTime?: string;
+  answers: Array<{ questionId: string; text: string }>;
+}
+
+export async function readGoogleForm(accessToken: string, formId: string): Promise<GoogleFormDetail> {
+  const safeId = encodeURIComponent(formId.trim());
+  const res = await fetch(`https://forms.googleapis.com/v1/forms/${safeId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Forms access denied or expired. Reconnect Google Workspace.'
+        : `Google Forms API error (${res.status}).`
+    );
+  }
+  const data = (await res.json()) as {
+    formId: string;
+    info?: { title?: string; documentTitle?: string; description?: string };
+    responderUri?: string;
+    items?: Array<{ itemId?: string; title?: string }>;
+  };
+  return {
+    formId: data.formId,
+    title: data.info?.title || data.info?.documentTitle || '(Untitled Form)',
+    description: data.info?.description || '',
+    responderUri: data.responderUri || '',
+    editUrl: `https://docs.google.com/forms/d/${encodeURIComponent(data.formId)}/edit`,
+    questions: (data.items ?? []).map((item, idx) => ({
+      id: item.itemId || `item-${idx + 1}`,
+      title: item.title || '(Untitled question)',
+    })),
+  };
+}
+
+export async function listGoogleFormResponses(
+  accessToken: string,
+  formId: string
+): Promise<GoogleFormResponseSummary[]> {
+  const safeId = encodeURIComponent(formId.trim());
+  const res = await fetch(`https://forms.googleapis.com/v1/forms/${safeId}/responses?pageSize=25`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Forms responses access denied or expired. Reconnect Google Workspace.'
+        : `Google Forms responses API error (${res.status}).`
+    );
+  }
+  const data = (await res.json()) as {
+    responses?: Array<{
+      responseId?: string;
+      lastSubmittedTime?: string;
+      answers?: Record<
+        string,
+        {
+          questionId?: string;
+          textAnswers?: { answers?: Array<{ value?: string }> };
+        }
+      >;
+    }>;
+  };
+  return (data.responses ?? []).map((r, idx) => ({
+    responseId: r.responseId || `resp-${idx + 1}`,
+    lastSubmittedTime: r.lastSubmittedTime,
+    answers: Object.entries(r.answers ?? {}).map(([qId, ans]) => ({
+      questionId: ans.questionId || qId,
+      text: (ans.textAnswers?.answers ?? []).map((a) => a.value ?? '').filter(Boolean).join(', '),
+    })),
+  }));
+}
+
+export async function createGoogleForm(
+  accessToken: string,
+  params: { title: string }
+): Promise<{ formId: string; title: string; responderUri: string; editUrl: string }> {
+  const res = await fetch('https://forms.googleapis.com/v1/forms', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      info: { title: params.title, documentTitle: params.title },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? 'Google Forms write access denied. Reconnect Google Workspace.'
+        : `Failed to create Google Form (${res.status}).`
+    );
+  }
+  const created = (await res.json()) as {
+    formId: string;
+    info?: { title?: string };
+    responderUri?: string;
+  };
+  return {
+    formId: created.formId,
+    title: created.info?.title || params.title,
+    responderUri: created.responderUri || '',
+    editUrl: `https://docs.google.com/forms/d/${encodeURIComponent(created.formId)}/edit`,
+  };
+}
+
+

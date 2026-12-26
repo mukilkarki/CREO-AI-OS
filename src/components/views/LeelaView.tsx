@@ -12,9 +12,13 @@ import {
   X,
   Loader2,
   PhoneCall,
+  Square,
 } from 'lucide-react';
 import { authFetch } from '../../lib/firebase.ts';
 import { LeelaCallModal } from '../LeelaCallModal.tsx';
+import { LaunchTargetCard } from '../LaunchTargetCard.tsx';
+import { tryOpenLaunchTarget, type LaunchTarget } from '../../shared/appLauncher.ts';
+import { containsTamilScript, detectLanguageFromText } from '../../shared/tamilSpeech.ts';
 import {
   LEELA_SHARING_PROMPTS,
   LEELA_STICKERS,
@@ -97,6 +101,10 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const lastSentRef = useRef<{ text: string; optimisticId: number } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [stoppedNotice, setStoppedNotice] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const sttSupported = Boolean(getSpeechCtor());
@@ -139,6 +147,12 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, sending]);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
 
   const stopCurrentVoice = () => {
     try {
@@ -194,8 +208,9 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(clean);
       const voices = window.speechSynthesis.getVoices();
+      const isTamil = language === 'tamil' || containsTamilScript(clean);
       const preferred =
-        (language === 'tamil'
+        (isTamil
           ? voices.find((v) => /ta[-_]IN/i.test(v.lang))
           : voices.find(
               (v) =>
@@ -205,9 +220,9 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
         voices.find((v) =>
           /female|samantha|zira|aria|karen|veena|lekha|google.*english/i.test(v.name)
         ) ??
-        voices.find((v) => (language === 'tamil' ? /^ta/i : /^en/i).test(v.lang));
+        voices.find((v) => (isTamil ? /^ta/i : /^en/i).test(v.lang));
       if (preferred) utter.voice = preferred;
-      utter.lang = language === 'tamil' ? 'ta-IN' : 'en-IN';
+      utter.lang = isTamil ? 'ta-IN' : 'en-IN';
       utter.rate = 1.0;
       utter.pitch = 1.1;
       utter.onend = () => setPlayingMsgId(null);
@@ -243,7 +258,10 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
           workspaceId: activeWorkspace.id,
           text: clean,
           emotion: options?.emotion ?? currentEmotion,
-          language,
+          language:
+            containsTamilScript(clean) || detectLanguageFromText(clean) === 'tanglish'
+              ? 'tamil'
+              : language,
           voicePreset,
         }),
       });
@@ -278,6 +296,7 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
     setInput('');
     setShowStickers(false);
     setError(null);
+    setStoppedNotice(null);
     setSending(true);
     setCurrentStickerKey('curious');
     setCurrentEmotion('listening');
@@ -290,11 +309,16 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
       sticker: stickerKey,
       createdAt: new Date().toISOString(),
     };
+    lastSentRef.current = { text: clean, optimisticId };
     setMessages((prev) => [...prev, optimisticUser]);
+
+    const ctrl = new AbortController();
+    chatAbortRef.current = ctrl;
 
     try {
       const res = await authFetch('/api/leela/chat', {
         method: 'POST',
+        signal: ctrl.signal,
         body: JSON.stringify({
           workspaceId: activeWorkspace.id,
           text: clean,
@@ -302,11 +326,16 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
           userSticker: stickerKey,
         }),
       });
+      if (ctrl.signal.aborted) return;
       const data = await res.json();
+      if (ctrl.signal.aborted) return;
       if (!res.ok) throw new Error(data.error || 'Leela could not reply right now.');
 
       const userMsg = data.userMessage as LeelaMessageDTO;
       const replyMsg = data.replyMessage as LeelaMessageDTO;
+      if (data.launchTarget && typeof data.launchTarget === 'object') {
+        tryOpenLaunchTarget(data.launchTarget as LaunchTarget);
+      }
 
       setMessages((prev) =>
         prev.map((m) => (m.id === optimisticId ? userMsg : m)).concat(replyMsg)
@@ -315,13 +344,43 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
       if (replyMsg.emotion) setCurrentEmotion(replyMsg.emotion);
       void speakReply(replyMsg.content, { emotion: replyMsg.emotion, msgId: replyMsg.id });
     } catch (err) {
+      if (ctrl.signal.aborted || (err as Error)?.name === 'AbortError') return;
       setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
       setCurrentStickerKey('sorry');
       setCurrentEmotion('sorry');
       setError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {
-      setSending(false);
+      if (chatAbortRef.current === ctrl) {
+        chatAbortRef.current = null;
+        lastSentRef.current = null;
+        setSending(false);
+      }
     }
+  };
+
+  const handleStopSending = () => {
+    const ctrl = chatAbortRef.current;
+    const last = lastSentRef.current;
+    chatAbortRef.current = null;
+    lastSentRef.current = null;
+    setSending(false);
+    setCurrentStickerKey('caring');
+    setCurrentEmotion('listening');
+    setError(null);
+
+    if (last) {
+      setMessages((prev) => prev.filter((m) => m.id !== last.optimisticId));
+      setInput(last.text);
+      setStoppedNotice('Stopped — edit your message and send again.');
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(last.text.length, last.text.length);
+      });
+    }
+
+    ctrl?.abort();
   };
 
   const handleToggleMic = () => {
@@ -694,6 +753,11 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
                         <Volume2 className="w-3 h-3" />
                       </button>
                     </div>
+                    {msg.launchTarget && (
+                      <div className="mb-1.5">
+                        <LaunchTargetCard target={msg.launchTarget} compact tone="purple" />
+                      </div>
+                    )}
                     <div className="rounded-2xl rounded-bl-sm border border-[#322546] bg-[#1C1528] px-4 py-3 text-sm leading-relaxed text-[#F3ECFB] whitespace-pre-wrap">
                       {msg.content}
                     </div>
@@ -763,10 +827,27 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (sending) {
+              handleStopSending();
+              return;
+            }
             void handleSend(input);
           }}
-          className="px-4 sm:px-6 py-3.5 border-t border-[#261D34] bg-[#15111E]/95"
+          className="px-4 sm:px-6 py-3.5 border-t border-[#261D34] bg-[#15111E]/95 space-y-2"
         >
+          {stoppedNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-pink-400/25 bg-pink-500/10 px-3.5 py-1.5 text-xs text-pink-200">
+              <span>{stoppedNotice}</span>
+              <button
+                type="button"
+                onClick={() => setStoppedNotice(null)}
+                aria-label="Dismiss notice"
+                className="text-pink-200/70 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <div className="flex items-center gap-2 rounded-full border border-[#34264A] bg-[#1D152B] px-2 py-1.5 focus-within:border-pink-400/60 transition-colors">
             <button
               type="button"
@@ -782,11 +863,23 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
             </button>
 
             <input
+              ref={inputRef}
               type="text"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                if (stoppedNotice) setStoppedNotice(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && sending) {
+                  e.preventDefault();
+                  handleStopSending();
+                }
+              }}
               placeholder={
-                language === 'tamil'
+                sending
+                  ? 'Thinking… click Stop to edit message'
+                  : language === 'tamil'
                   ? 'லீலாவிடம் பேசுங்கள்…'
                   : language === 'english'
                   ? 'Chat with Leela…'
@@ -810,14 +903,27 @@ export const LeelaView: React.FC<LeelaViewProps> = ({ profile, activeWorkspace }
               </button>
             )}
 
-            <button
-              type="submit"
-              disabled={!input.trim() || sending}
-              aria-label="Send message to Leela"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-purple-500 to-pink-500 text-white hover:opacity-95 disabled:opacity-40 transition-opacity"
-            >
-              <Send className="w-4 h-4" />
-            </button>
+            {sending ? (
+              <button
+                type="button"
+                onClick={handleStopSending}
+                aria-label="Stop reply and edit message"
+                title="Stop & edit message (Esc)"
+                className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-rose-400/50 bg-rose-500/20 px-3 text-xs font-semibold text-rose-100 hover:bg-rose-500/30 transition-colors"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                aria-label="Send message to Leela"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-purple-500 to-pink-500 text-white hover:opacity-95 disabled:opacity-40 transition-opacity"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </form>
       </section>

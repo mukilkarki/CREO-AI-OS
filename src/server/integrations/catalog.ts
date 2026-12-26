@@ -49,6 +49,7 @@ export const INTEGRATION_CATALOG: readonly IntegrationCatalogDef[] = [
     mainAgent: 'File Agent',
     authKind: 'google_workspace',
     scopes: [
+      'https://www.googleapis.com/auth/drive',
       'https://www.googleapis.com/auth/drive.readonly',
       'https://www.googleapis.com/auth/drive.file',
     ],
@@ -58,14 +59,45 @@ export const INTEGRATION_CATALOG: readonly IntegrationCatalogDef[] = [
     displayName: 'Google Docs',
     mainAgent: 'Document Agent',
     authKind: 'google_workspace',
-    scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+    scopes: [
+      'https://www.googleapis.com/auth/documents',
+      'https://www.googleapis.com/auth/documents.readonly',
+      'https://www.googleapis.com/auth/drive.readonly',
+    ],
   },
   {
     provider: 'google_sheets',
     displayName: 'Google Sheets',
     mainAgent: 'Data Agent',
     authKind: 'google_workspace',
-    scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+    scopes: [
+      'https://www.googleapis.com/auth/spreadsheets',
+      'https://www.googleapis.com/auth/spreadsheets.readonly',
+      'https://www.googleapis.com/auth/drive.readonly',
+    ],
+  },
+  {
+    provider: 'google_slides',
+    displayName: 'Google Slides',
+    mainAgent: 'Presentation Agent',
+    authKind: 'google_workspace',
+    scopes: [
+      'https://www.googleapis.com/auth/presentations',
+      'https://www.googleapis.com/auth/presentations.readonly',
+      'https://www.googleapis.com/auth/drive.readonly',
+    ],
+  },
+  {
+    provider: 'google_forms',
+    displayName: 'Google Forms',
+    mainAgent: 'Survey Agent',
+    authKind: 'google_workspace',
+    scopes: [
+      'https://www.googleapis.com/auth/forms.body',
+      'https://www.googleapis.com/auth/forms.body.readonly',
+      'https://www.googleapis.com/auth/forms.responses.readonly',
+      'https://www.googleapis.com/auth/drive.readonly',
+    ],
   },
   {
     provider: 'github',

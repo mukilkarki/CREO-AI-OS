@@ -30,6 +30,13 @@ import type {
   WorkspaceDTO,
 } from '../../shared/types.ts';
 import { ChatApprovalModal } from '../ChatApprovalModal.tsx';
+import { tryOpenLaunchTarget, type LaunchTarget } from '../../shared/appLauncher.ts';
+import {
+  base64ToAudioBlobUrl,
+  containsTamilScript,
+  detectLanguageFromText,
+  pickBestBrowserVoice,
+} from '../../shared/tamilSpeech.ts';
 
 export interface MeetupCallStatus {
   inMeeting: boolean;
@@ -908,29 +915,83 @@ export const MeetupView: React.FC<MeetupViewProps> = ({
     setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   };
 
-  const speakUtterance = (
+  const speakUtterance = async (
     text: string,
     agentIdx: number,
     agentId: number,
     gen: number
   ): Promise<void> => {
-    return new Promise((resolve) => {
-      const clean = stripMarkdownForSpeech(text);
-      if (
-        !clean ||
-        speakerMutedRef.current ||
-        !ttsSupported ||
-        !inMeetingRef.current ||
-        roundGenRef.current !== gen
-      ) {
-        resolve();
-        return;
-      }
+    const clean = stripMarkdownForSpeech(text);
+    if (
+      !clean ||
+      speakerMutedRef.current ||
+      !inMeetingRef.current ||
+      roundGenRef.current !== gen
+    ) {
+      return;
+    }
 
+    const isTamil =
+      containsTamilScript(clean) || detectLanguageFromText(clean) === 'tanglish';
+    if (isTamil) {
+      try {
+        isSpeakingRef.current = true;
+        agentSpokenTextRef.current = clean;
+        ttsStartedAtRef.current = performance.now();
+        setSpeakingAgentId(agentId);
+        const res = await authFetch('/api/voice/tts', {
+          method: 'POST',
+          body: JSON.stringify({
+            text: clean.slice(0, 900),
+            language: 'ta-IN',
+            voice: agentIdx % 2 === 0 ? 'Kore' : 'Puck',
+            tone: 'clear, warm, natural group meeting voice',
+          }),
+        });
+        if (roundGenRef.current !== gen || !inMeetingRef.current) return;
+        if (res.ok) {
+          const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+          if (data.audioBase64 && roundGenRef.current === gen && inMeetingRef.current) {
+            const url = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+            const audio = new Audio(url);
+            audio.preservesPitch = true;
+            await new Promise<void>((resolve) => {
+              audio.onended = () => resolve();
+              audio.onerror = () => resolve();
+              audio.play().catch(() => resolve());
+            });
+            try {
+              URL.revokeObjectURL(url);
+            } catch {
+              // ignore
+            }
+            if (roundGenRef.current === gen) {
+              isSpeakingRef.current = false;
+              setSpeakingAgentId(null);
+            }
+            return;
+          }
+        }
+      } catch {
+        // Fall through to browser TTS
+      } finally {
+        if (roundGenRef.current === gen) {
+          isSpeakingRef.current = false;
+          setSpeakingAgentId(null);
+        }
+      }
+    }
+
+    if (!ttsSupported) return;
+    await new Promise<void>((resolve) => {
       const { voice, pitch } = getVoiceForIndex(agentIdx);
       const utter = new SpeechSynthesisUtterance(clean);
-      if (voice) utter.voice = voice;
-      utter.rate = speechRateRef.current;
+      const chosenVoice = isTamil
+        ? pickBestBrowserVoice(window.speechSynthesis.getVoices(), 'ta-IN')
+        : voice;
+      if (chosenVoice) utter.voice = chosenVoice;
+      utter.lang = isTamil ? 'ta-IN' : 'en-IN';
+      utter.rate = isTamil ? Math.min(1.0, speechRateRef.current) : speechRateRef.current;
       utter.pitch = pitch;
 
       // Hold a strong ref so Chromium GC never cuts off speech before onend fires
@@ -1046,6 +1107,14 @@ export const MeetupView: React.FC<MeetupViewProps> = ({
               } else if (event.type === 'agent_done' && event.content) {
                 fullReply = event.content;
                 updateLine(lineId, { text: fullReply });
+              } else if (event.type === 'launch_target' && event.target) {
+                const target = event.target as LaunchTarget;
+                const badge = `Opening ${target.name}`;
+                if (!badges.includes(badge)) {
+                  badges.push(badge);
+                  updateLine(lineId, { badges: [...badges] });
+                }
+                tryOpenLaunchTarget(target);
               } else if (event.type === 'integration_used' && event.label) {
                 if (!badges.includes(event.label)) {
                   badges.push(event.label);

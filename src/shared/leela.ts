@@ -1,3 +1,5 @@
+import type { LaunchTarget } from './appLauncher.ts';
+
 export type LeelaStickerKey =
   | 'intro'
   | 'thumbsup'
@@ -120,6 +122,7 @@ export interface LeelaMessageDTO {
   content: string;
   emotion?: string;
   sticker?: LeelaStickerKey;
+  launchTarget?: LaunchTarget;
   createdAt: string;
 }
 

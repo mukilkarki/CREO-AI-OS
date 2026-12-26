@@ -158,6 +158,33 @@ export function loadOfflineSnapshot(): OfflineWorkspaceSnapshot | null {
   }
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+function formatBridgeHttpError(status: number, serverError?: string): string {
+  if (status === 401) {
+    return 'Token mismatch (HTTP 401). Copy the exact CREO_BRIDGE_TOKEN printed in Termux.';
+  }
+  if (status === 403) {
+    return (
+      serverError ||
+      'Origin blocked by Termux bridge (HTTP 403). Update termux_bridge.py or export CREO_ALLOWED_ORIGIN to match this app URL.'
+    );
+  }
+  return serverError || `Bridge returned HTTP ${status}`;
+}
+
 export async function fetchTermuxStatus(
   config: TermuxBridgeConfig
 ): Promise<TermuxStatusResponse> {
@@ -168,23 +195,40 @@ export async function fetchTermuxStatus(
       error: 'Bridge URL must use http://127.0.0.1 or http://localhost for security.',
     };
   }
+  if (!config.token.trim()) {
+    return {
+      ok: false,
+      error: 'Enter your CREO_BRIDGE_TOKEN from Termux before connecting.',
+    };
+  }
   try {
-    const res = await fetch(`${base}/status`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${config.token.trim()}`,
+    const res = await fetchWithTimeout(
+      `${base}/status`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${config.token.trim()}`,
+        },
       },
-    });
+      8000
+    );
     const data = (await res.json().catch(() => ({}))) as TermuxStatusResponse;
     if (!res.ok) {
-      return { ok: false, error: data.error || `Bridge returned HTTP ${res.status}` };
+      return { ok: false, error: formatBridgeHttpError(res.status, data.error) };
     }
     return data;
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return {
+        ok: false,
+        error:
+          'Connection timed out after 8s. Replace your old termux_bridge.py with the updated download and restart `python termux_bridge.py`.',
+      };
+    }
     return {
       ok: false,
       error:
-        'Could not reach Termux bridge on localhost. Start `python termux_bridge.py` in Termux first.',
+        'Could not reach Termux bridge on localhost. Update & restart `python termux_bridge.py` in Termux (and allow Local Network access if Chrome asks).',
     };
   }
 }
@@ -208,24 +252,35 @@ export async function sendTermuxAction(
     };
   }
   try {
-    const res = await fetch(`${base}/action`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.token.trim()}`,
+    const res = await fetchWithTimeout(
+      `${base}/action`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.token.trim()}`,
+        },
+        body: JSON.stringify({ action, payload }),
       },
-      body: JSON.stringify({ action, payload }),
-    });
+      15000
+    );
     const data = (await res.json().catch(() => ({}))) as TermuxActionResult;
     if (!res.ok) {
-      return { ok: false, error: data.error || `Action failed (HTTP ${res.status})` };
+      return { ok: false, error: formatBridgeHttpError(res.status, data.error) };
     }
     return data;
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return {
+        ok: false,
+        error:
+          'Termux action timed out after 15s. Check that Termux is active and Termux:API permissions are granted.',
+      };
+    }
     return {
       ok: false,
       error:
-        'Termux bridge is not reachable on localhost. Check Termux is running and port matches.',
+        'Termux bridge is not reachable on localhost. Check Termux is running, updated, and port matches.',
     };
   }
 }
@@ -322,18 +377,27 @@ export async function chatWithLocalModel(
   return reply.trim();
 }
 
-export const TERMUX_SETUP_COMMANDS = `# 1. Install dependencies in Termux (from F-Droid)
+export function buildTermuxSetupCommands(appOrigin?: string): string {
+  const origin =
+    appOrigin ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://YOUR-CREO-DOMAIN');
+  return `# 1. Install dependencies in Termux (from F-Droid)
 pkg update && pkg install -y python termux-api
 
 # 2. Generate a strong secret token (copy this into CREO AI OS)
 export CREO_BRIDGE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
 echo "Your Token: $CREO_BRIDGE_TOKEN"
 
-# 3. Allow your hosted CREO URL if not using localhost
-export CREO_ALLOWED_ORIGIN="https://YOUR-CREO-DOMAIN"
+# 3. Allow this CREO app URL (recommended for strictest security)
+export CREO_ALLOWED_ORIGIN="${origin}"
 
-# 4. Run the secure localhost bridge (127.0.0.1:8787 only)
+# 4. Run the updated localhost bridge (replace any older termux_bridge.py)
 python termux_bridge.py`;
+}
+
+export const TERMUX_SETUP_COMMANDS = buildTermuxSetupCommands();
 
 export const OLLAMA_SETUP_COMMANDS = `# Option A: Ollama (easiest free offline local LLM in Termux)
 pkg install -y ollama

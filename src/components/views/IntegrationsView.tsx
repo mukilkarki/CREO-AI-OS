@@ -207,9 +207,52 @@ interface DictionaryEntryData {
   sourceUrl: string | null;
 }
 
+interface GoogleDocDetail {
+  documentId: string;
+  title: string;
+  text: string;
+  url: string;
+}
+
+interface GoogleSheetDetail {
+  spreadsheetId: string;
+  title: string;
+  sheetNames: string[];
+  activeSheet: string;
+  values: string[][];
+  url: string;
+}
+
+interface GooglePresentationDetail {
+  presentationId: string;
+  title: string;
+  slideCount: number;
+  slides: Array<{ objectId: string; text: string }>;
+  url: string;
+}
+
+interface GoogleFormDetail {
+  formId: string;
+  title: string;
+  description: string;
+  responderUri: string;
+  editUrl: string;
+  questions: Array<{ id: string; title: string }>;
+}
+
+interface GoogleFormResponseSummary {
+  responseId: string;
+  lastSubmittedTime?: string;
+  answers: Array<{ questionId: string; text: string }>;
+}
+
 type PendingConfirm =
   | { type: 'create_meet' }
-  | { type: 'create_task'; title: string; notes: string; due: string };
+  | { type: 'create_task'; title: string; notes: string; due: string }
+  | { type: 'create_doc'; title: string; bodyText: string }
+  | { type: 'create_sheet'; title: string }
+  | { type: 'create_slide'; title: string }
+  | { type: 'create_form'; title: string };
 
 type FilterTab = 'all' | 'live' | 'free' | 'google' | 'env';
 
@@ -219,8 +262,10 @@ const DESCRIPTIONS: Record<string, string> = {
   gmail: 'Read recent messages for context and send replies only after explicit chat approval.',
   google_calendar: 'Check upcoming events and schedule new ones behind the chat approval popup.',
   google_drive: 'Browse recently modified Drive files for live document context.',
-  google_docs: 'List your Google Docs directly using your connected Google Workspace session.',
-  google_sheets: 'List your Google Sheets spreadsheets using your connected Google Workspace session.',
+  google_docs: 'Browse, read, and create Google Docs using your connected Google Workspace account.',
+  google_sheets: 'Browse, preview tab data, and create Google Sheets spreadsheets via Google Workspace.',
+  google_slides: 'Browse, inspect slide text, and create Google Slides decks via Google Workspace.',
+  google_forms: 'Browse forms, view questions & responses, and create Google Forms via Google Workspace.',
   github: 'Inspect repositories and engineering context when GITHUB_TOKEN is configured.',
   vercel: 'Track deployments and project status when VERCEL_TOKEN is configured.',
   supabase: 'Connect an external Supabase PostgreSQL project via SUPABASE_URL.',
@@ -277,6 +322,8 @@ const PRIORITY_ORDER = [
   'google_drive',
   'google_docs',
   'google_sheets',
+  'google_slides',
+  'google_forms',
   'google_meet',
   'google_tasks',
   'dropbox',
@@ -315,6 +362,18 @@ export const IntegrationsView: React.FC = () => {
   const [driveFiles, setDriveFiles] = useState<DriveFile[]>([]);
   const [docsFiles, setDocsFiles] = useState<DriveFile[]>([]);
   const [sheetsFiles, setSheetsFiles] = useState<DriveFile[]>([]);
+  const [slidesFiles, setSlidesFiles] = useState<DriveFile[]>([]);
+  const [formsFiles, setFormsFiles] = useState<DriveFile[]>([]);
+  const [activeDocPreview, setActiveDocPreview] = useState<GoogleDocDetail | null>(null);
+  const [activeSheetPreview, setActiveSheetPreview] = useState<GoogleSheetDetail | null>(null);
+  const [activeSlidePreview, setActiveSlidePreview] = useState<GooglePresentationDetail | null>(null);
+  const [activeFormPreview, setActiveFormPreview] = useState<{
+    form: GoogleFormDetail;
+    responses: GoogleFormResponseSummary[];
+  } | null>(null);
+  const [createFileKind, setCreateFileKind] = useState<'doc' | 'sheet' | 'slide' | 'form' | null>(null);
+  const [createFileTitle, setCreateFileTitle] = useState('');
+  const [createDocBody, setCreateDocBody] = useState('');
   const [meetConferences, setMeetConferences] = useState<MeetConference[]>([]);
   const [createdSpace, setCreatedSpace] = useState<MeetSpace | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -411,6 +470,15 @@ export const IntegrationsView: React.FC = () => {
     setDriveFiles([]);
     setDocsFiles([]);
     setSheetsFiles([]);
+    setSlidesFiles([]);
+    setFormsFiles([]);
+    setActiveDocPreview(null);
+    setActiveSheetPreview(null);
+    setActiveSlidePreview(null);
+    setActiveFormPreview(null);
+    setCreateFileKind(null);
+    setCreateFileTitle('');
+    setCreateDocBody('');
     setMeetConferences([]);
     setCreatedSpace(null);
     setGoogleTasks([]);
@@ -474,6 +542,95 @@ export const IntegrationsView: React.FC = () => {
       setSheetsFiles(data.files ?? []);
       setNotice(`Loaded ${(data.files ?? []).length} recent Google Sheet(s).`);
     });
+
+  const testSlides = () =>
+    runFetch('slides', async () => {
+      const res = await authFetch('/api/integrations/slides');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Google Slides not connected.');
+      setSlidesFiles(data.files ?? []);
+      setNotice(`Loaded ${(data.files ?? []).length} recent Google Slides deck(s).`);
+    });
+
+  const testForms = () =>
+    runFetch('forms', async () => {
+      const res = await authFetch('/api/integrations/forms');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Google Forms not connected.');
+      setFormsFiles(data.files ?? []);
+      setNotice(`Loaded ${(data.files ?? []).length} recent Google Form(s).`);
+    });
+
+  const previewWorkspaceFile = (kind: 'doc' | 'sheet' | 'slide' | 'form', id: string) =>
+    runFetch(`${kind}_read:${id}`, async () => {
+      const endpoint =
+        kind === 'doc'
+          ? `/api/integrations/docs/${encodeURIComponent(id)}`
+          : kind === 'sheet'
+          ? `/api/integrations/sheets/${encodeURIComponent(id)}`
+          : kind === 'slide'
+          ? `/api/integrations/slides/${encodeURIComponent(id)}`
+          : `/api/integrations/forms/${encodeURIComponent(id)}`;
+      const res = await authFetch(endpoint);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Could not read Google ${kind}.`);
+      if (kind === 'doc') setActiveDocPreview(data.doc as GoogleDocDetail);
+      if (kind === 'sheet') setActiveSheetPreview(data.sheet as GoogleSheetDetail);
+      if (kind === 'slide') setActiveSlidePreview(data.presentation as GooglePresentationDetail);
+      if (kind === 'form') {
+        setActiveFormPreview({
+          form: data.form as GoogleFormDetail,
+          responses: (data.responses ?? []) as GoogleFormResponseSummary[],
+        });
+      }
+    });
+
+  const executeCreateWorkspaceFile = async (
+    payload:
+      | { type: 'create_doc'; title: string; bodyText: string }
+      | { type: 'create_sheet'; title: string }
+      | { type: 'create_slide'; title: string }
+      | { type: 'create_form'; title: string }
+  ) => {
+    setPendingConfirm(null);
+    await runFetch(`${payload.type}`, async () => {
+      const endpoint =
+        payload.type === 'create_doc'
+          ? '/api/integrations/docs'
+          : payload.type === 'create_sheet'
+          ? '/api/integrations/sheets'
+          : payload.type === 'create_slide'
+          ? '/api/integrations/slides'
+          : '/api/integrations/forms';
+      const body =
+        payload.type === 'create_doc'
+          ? { title: payload.title, bodyText: payload.bodyText || undefined, confirmed: true }
+          : { title: payload.title, confirmed: true };
+      const res = await authFetch(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not create file in Google Workspace.');
+      setCreateFileKind(null);
+      setCreateFileTitle('');
+      setCreateDocBody('');
+      if (payload.type === 'create_doc') {
+        setActiveDocPreview(data.doc as GoogleDocDetail);
+        setNotice(`Created Google Doc "${payload.title}".`);
+        void testDocs();
+      } else if (payload.type === 'create_sheet') {
+        setNotice(`Created Google Sheet "${payload.title}".`);
+        void testSheets();
+      } else if (payload.type === 'create_slide') {
+        setNotice(`Created Google Slides deck "${payload.title}".`);
+        void testSlides();
+      } else {
+        setNotice(`Created Google Form "${payload.title}".`);
+        void testForms();
+      }
+    });
+  };
 
   const testMeetConferences = () =>
     runFetch('meet', async () => {
@@ -933,26 +1090,105 @@ export const IntegrationsView: React.FC = () => {
                     </button>
                   )}
                   {item.provider === 'google_docs' && (
-                    <button
-                      type="button"
-                      onClick={() => void testDocs()}
-                      disabled={checking === 'docs' || !hasToken}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#DCE9E1] hover:border-[#4ADE80]/40 disabled:opacity-45"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${checking === 'docs' ? 'animate-spin' : ''}`} />
-                      Fetch Docs
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void testDocs()}
+                        disabled={checking === 'docs' || !hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#DCE9E1] hover:border-[#4ADE80]/40 disabled:opacity-45"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${checking === 'docs' ? 'animate-spin' : ''}`} />
+                        Fetch Docs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateFileKind((cur) => (cur === 'doc' ? null : 'doc'));
+                          setCreateFileTitle('');
+                          setCreateDocBody('');
+                        }}
+                        disabled={!hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#21382B] px-3 py-1.5 text-xs text-[#7EEBA9] hover:bg-[#2B4837] disabled:opacity-45"
+                      >
+                        <Plus className="w-3 h-3" />
+                        New Doc
+                      </button>
+                    </div>
                   )}
                   {item.provider === 'google_sheets' && (
-                    <button
-                      type="button"
-                      onClick={() => void testSheets()}
-                      disabled={checking === 'sheets' || !hasToken}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#DCE9E1] hover:border-[#4ADE80]/40 disabled:opacity-45"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${checking === 'sheets' ? 'animate-spin' : ''}`} />
-                      Fetch Sheets
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void testSheets()}
+                        disabled={checking === 'sheets' || !hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#DCE9E1] hover:border-[#4ADE80]/40 disabled:opacity-45"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${checking === 'sheets' ? 'animate-spin' : ''}`} />
+                        Fetch Sheets
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateFileKind((cur) => (cur === 'sheet' ? null : 'sheet'));
+                          setCreateFileTitle('');
+                        }}
+                        disabled={!hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#21382B] px-3 py-1.5 text-xs text-[#7EEBA9] hover:bg-[#2B4837] disabled:opacity-45"
+                      >
+                        <Plus className="w-3 h-3" />
+                        New Sheet
+                      </button>
+                    </div>
+                  )}
+                  {item.provider === 'google_slides' && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void testSlides()}
+                        disabled={checking === 'slides' || !hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#DCE9E1] hover:border-[#4ADE80]/40 disabled:opacity-45"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${checking === 'slides' ? 'animate-spin' : ''}`} />
+                        Fetch Slides
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateFileKind((cur) => (cur === 'slide' ? null : 'slide'));
+                          setCreateFileTitle('');
+                        }}
+                        disabled={!hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#21382B] px-3 py-1.5 text-xs text-[#7EEBA9] hover:bg-[#2B4837] disabled:opacity-45"
+                      >
+                        <Plus className="w-3 h-3" />
+                        New Deck
+                      </button>
+                    </div>
+                  )}
+                  {item.provider === 'google_forms' && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void testForms()}
+                        disabled={checking === 'forms' || !hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#2C3A32] px-3 py-1.5 text-xs text-[#DCE9E1] hover:border-[#4ADE80]/40 disabled:opacity-45"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${checking === 'forms' ? 'animate-spin' : ''}`} />
+                        Fetch Forms
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateFileKind((cur) => (cur === 'form' ? null : 'form'));
+                          setCreateFileTitle('');
+                        }}
+                        disabled={!hasToken}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#21382B] px-3 py-1.5 text-xs text-[#7EEBA9] hover:bg-[#2B4837] disabled:opacity-45"
+                      >
+                        <Plus className="w-3 h-3" />
+                        New Form
+                      </button>
+                    </div>
                   )}
                   {item.provider === 'google_meet' && (
                     <div className="flex flex-wrap items-center gap-2">
@@ -1787,12 +2023,93 @@ export const IntegrationsView: React.FC = () => {
         </div>
       )}
 
+      {createFileKind && hasToken && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const title = createFileTitle.trim();
+            if (!title) return;
+            if (createFileKind === 'doc') {
+              setPendingConfirm({ type: 'create_doc', title, bodyText: createDocBody.trim() });
+            } else if (createFileKind === 'sheet') {
+              setPendingConfirm({ type: 'create_sheet', title });
+            } else if (createFileKind === 'slide') {
+              setPendingConfirm({ type: 'create_slide', title });
+            } else {
+              setPendingConfirm({ type: 'create_form', title });
+            }
+          }}
+          className="rounded-2xl border border-[#2C3B33] bg-[#18201C] p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-sm font-semibold text-[#EBF2EE]">
+              {createFileKind === 'doc'
+                ? 'New Google Doc'
+                : createFileKind === 'sheet'
+                ? 'New Google Sheet'
+                : createFileKind === 'slide'
+                ? 'New Google Slides Deck'
+                : 'New Google Form'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setCreateFileKind(null)}
+              className="text-[#7F9187] hover:text-white"
+              aria-label="Close form"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <input
+            required
+            value={createFileTitle}
+            onChange={(e) => setCreateFileTitle(e.target.value)}
+            placeholder={
+              createFileKind === 'doc'
+                ? 'Document title'
+                : createFileKind === 'sheet'
+                ? 'Spreadsheet title'
+                : createFileKind === 'slide'
+                ? 'Presentation title'
+                : 'Form title'
+            }
+            className="w-full rounded-xl border border-[#2C3A32] bg-[#0F1512] px-3 py-2 text-sm text-[#EBF2EE]"
+          />
+          {createFileKind === 'doc' && (
+            <textarea
+              rows={3}
+              value={createDocBody}
+              onChange={(e) => setCreateDocBody(e.target.value)}
+              placeholder="Optional initial body text..."
+              className="w-full rounded-xl border border-[#2C3A32] bg-[#0F1512] px-3 py-2 text-sm text-[#EBF2EE]"
+            />
+          )}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateFileKind(null)}
+              className="rounded-full border border-[#2C3A32] px-3.5 py-1.5 text-xs text-[#CBDAD1]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="rounded-full bg-[#D7F2DE] px-4 py-1.5 text-xs font-semibold text-[#0C1A12]"
+            >
+              Review &amp; Create
+            </button>
+          </div>
+        </form>
+      )}
+
       {[
-        { label: 'Google Drive', list: driveFiles },
-        { label: 'Google Docs', list: docsFiles },
-        { label: 'Google Sheets', list: sheetsFiles },
+        { label: 'Google Drive', list: driveFiles, previewKind: null as null },
+        { label: 'Google Docs', list: docsFiles, previewKind: 'doc' as const },
+        { label: 'Google Sheets', list: sheetsFiles, previewKind: 'sheet' as const },
+        { label: 'Google Slides', list: slidesFiles, previewKind: 'slide' as const },
+        { label: 'Google Forms', list: formsFiles, previewKind: 'form' as const },
       ].map(
-        ({ label, list }) =>
+        ({ label, list, previewKind }) =>
           list.length > 0 && (
             <div key={label} className="rounded-2xl border border-[#25312B] bg-[#18201C] divide-y divide-[#222D27]">
               <div className="px-5 py-2.5 text-xs font-medium text-[#8FA097]">{label}</div>
@@ -1806,20 +2123,213 @@ export const IntegrationsView: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  {file.webViewLink && (
-                    <a
-                      href={file.webViewLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
-                    >
-                      Open <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
+                  <div className="flex items-center gap-3 shrink-0">
+                    {previewKind && (
+                      <button
+                        type="button"
+                        disabled={checking === `${previewKind}_read:${file.id}`}
+                        onClick={() => void previewWorkspaceFile(previewKind, file.id)}
+                        className="text-xs font-medium text-[#9EEAB9] hover:text-white disabled:opacity-50"
+                      >
+                        {checking === `${previewKind}_read:${file.id}` ? 'Loading...' : 'Preview'}
+                      </button>
+                    )}
+                    {file.webViewLink && (
+                      <a
+                        href={file.webViewLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs text-[#5BE49B] inline-flex items-center gap-1 shrink-0"
+                      >
+                        Open <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )
+      )}
+
+      {activeDocPreview && (
+        <div className="rounded-2xl border border-[#2E4638] bg-[#18201C] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] text-[#5BE49B] font-medium">Google Doc Preview</div>
+              <h3 className="text-sm font-semibold text-[#EBF2EE]">{activeDocPreview.title}</h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <a
+                href={activeDocPreview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1"
+              >
+                Open <ExternalLink className="w-3 h-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setActiveDocPreview(null)}
+                className="text-[#8FA097] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[#CBDAD1] max-h-64 overflow-y-auto rounded-xl bg-[#0F1512] p-3.5 border border-[#222D27]">
+            {activeDocPreview.text || '(Empty document)'}
+          </pre>
+        </div>
+      )}
+
+      {activeSheetPreview && (
+        <div className="rounded-2xl border border-[#2E4638] bg-[#18201C] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] text-[#5BE49B] font-medium">
+                Google Sheet · Tab: {activeSheetPreview.activeSheet}
+                {activeSheetPreview.sheetNames.length > 1
+                  ? ` (${activeSheetPreview.sheetNames.length} tabs)`
+                  : ''}
+              </div>
+              <h3 className="text-sm font-semibold text-[#EBF2EE]">{activeSheetPreview.title}</h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <a
+                href={activeSheetPreview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1"
+              >
+                Open <ExternalLink className="w-3 h-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setActiveSheetPreview(null)}
+                className="text-[#8FA097] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          {activeSheetPreview.values.length === 0 ? (
+            <p className="text-xs text-[#8FA097]">No cell values found in range A1:J30.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-[#222D27] bg-[#0F1512]">
+              <table className="w-full text-left text-xs text-[#CBDAD1]">
+                <tbody>
+                  {activeSheetPreview.values.map((row, rIdx) => (
+                    <tr key={rIdx} className="border-b border-[#1E2822] last:border-b-0">
+                      {row.map((cell, cIdx) => (
+                        <td
+                          key={cIdx}
+                          className={`px-3 py-1.5 whitespace-nowrap ${
+                            rIdx === 0 ? 'font-semibold text-[#EBF2EE] bg-[#161F1A]' : ''
+                          }`}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeSlidePreview && (
+        <div className="rounded-2xl border border-[#2E4638] bg-[#18201C] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] text-[#5BE49B] font-medium">
+                Google Slides · {activeSlidePreview.slideCount} slide
+                {activeSlidePreview.slideCount === 1 ? '' : 's'}
+              </div>
+              <h3 className="text-sm font-semibold text-[#EBF2EE]">{activeSlidePreview.title}</h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <a
+                href={activeSlidePreview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1"
+              >
+                Open <ExternalLink className="w-3 h-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setActiveSlidePreview(null)}
+                className="text-[#8FA097] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {activeSlidePreview.slides.map((s, idx) => (
+              <div
+                key={s.objectId}
+                className="rounded-xl border border-[#222D27] bg-[#0F1512] px-3.5 py-2.5 text-xs text-[#CBDAD1]"
+              >
+                <span className="font-mono text-[#6F8277] mr-2">Slide {idx + 1}</span>
+                {s.text}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeFormPreview && (
+        <div className="rounded-2xl border border-[#2E4638] bg-[#18201C] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] text-[#5BE49B] font-medium">
+                Google Form · {activeFormPreview.form.questions.length} question
+                {activeFormPreview.form.questions.length === 1 ? '' : 's'} ·{' '}
+                {activeFormPreview.responses.length} response
+                {activeFormPreview.responses.length === 1 ? '' : 's'}
+              </div>
+              <h3 className="text-sm font-semibold text-[#EBF2EE]">{activeFormPreview.form.title}</h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <a
+                href={activeFormPreview.form.editUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#5BE49B] inline-flex items-center gap-1"
+              >
+                Edit <ExternalLink className="w-3 h-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setActiveFormPreview(null)}
+                className="text-[#8FA097] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          {activeFormPreview.form.description && (
+            <p className="text-xs text-[#95A69C]">{activeFormPreview.form.description}</p>
+          )}
+          <div className="space-y-1.5 max-h-56 overflow-y-auto">
+            {activeFormPreview.form.questions.length === 0 ? (
+              <p className="text-xs text-[#8FA097]">No questions added to this form yet.</p>
+            ) : (
+              activeFormPreview.form.questions.map((q, idx) => (
+                <div
+                  key={q.id}
+                  className="rounded-xl border border-[#222D27] bg-[#0F1512] px-3.5 py-2 text-xs text-[#CBDAD1]"
+                >
+                  <span className="font-mono text-[#6F8277] mr-2">Q{idx + 1}</span>
+                  {q.title}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       )}
 
       {createdSpace && (
@@ -1899,7 +2409,15 @@ export const IntegrationsView: React.FC = () => {
                 <h3 className="font-display text-lg font-semibold text-[#EBF2EE]">
                   {pendingConfirm.type === 'create_meet'
                     ? 'Confirm Google Meet creation'
-                    : 'Confirm new Google Task'}
+                    : pendingConfirm.type === 'create_task'
+                    ? 'Confirm new Google Task'
+                    : pendingConfirm.type === 'create_doc'
+                    ? 'Confirm new Google Doc'
+                    : pendingConfirm.type === 'create_sheet'
+                    ? 'Confirm new Google Sheet'
+                    : pendingConfirm.type === 'create_slide'
+                    ? 'Confirm new Google Slides Deck'
+                    : 'Confirm new Google Form'}
                 </h3>
                 <p className="mt-1 text-xs text-[#8FA097]">
                   Explicit approval is required before modifying your Google account.
@@ -1917,7 +2435,7 @@ export const IntegrationsView: React.FC = () => {
               <p className="text-sm text-[#CBDAD1]">
                 Create a new live Google Meet space?
               </p>
-            ) : (
+            ) : pendingConfirm.type === 'create_task' ? (
               <div className="rounded-xl border border-[#25312B] bg-[#0F1512] p-3.5 text-sm space-y-1">
                 <div className="font-medium text-[#EBF2EE]">{pendingConfirm.title}</div>
                 {pendingConfirm.due && (
@@ -1925,6 +2443,13 @@ export const IntegrationsView: React.FC = () => {
                 )}
                 {pendingConfirm.notes && (
                   <div className="text-xs text-[#95A69C]">{pendingConfirm.notes}</div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-[#25312B] bg-[#0F1512] p-3.5 text-sm space-y-1">
+                <div className="font-medium text-[#EBF2EE]">{pendingConfirm.title}</div>
+                {pendingConfirm.type === 'create_doc' && pendingConfirm.bodyText && (
+                  <p className="text-xs text-[#95A69C] line-clamp-3">{pendingConfirm.bodyText}</p>
                 )}
               </div>
             )}
@@ -1941,17 +2466,19 @@ export const IntegrationsView: React.FC = () => {
                 onClick={() => {
                   if (pendingConfirm.type === 'create_meet') {
                     void executeCreateMeetSpace();
-                  } else {
+                  } else if (pendingConfirm.type === 'create_task') {
                     void executeCreateTask({
                       title: pendingConfirm.title,
                       notes: pendingConfirm.notes,
                       due: pendingConfirm.due,
                     });
+                  } else {
+                    void executeCreateWorkspaceFile(pendingConfirm);
                   }
                 }}
                 className="rounded-full bg-[#D7F2DE] px-4 py-2 text-xs font-semibold text-[#0C1A12]"
               >
-                Approve & Execute
+                Approve &amp; Execute
               </button>
             </div>
           </div>

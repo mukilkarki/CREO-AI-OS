@@ -11,6 +11,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
+import { LaunchTargetCard } from './LaunchTargetCard.tsx';
+import { tryOpenLaunchTarget, type LaunchTarget } from '../shared/appLauncher.ts';
+import { containsTamilScript, detectLanguageFromText } from '../shared/tamilSpeech.ts';
 import {
   LEELA_VOICE_PRESETS,
   cleanLeelaTextForSpeech,
@@ -103,9 +106,9 @@ function isLikelySpeakerEcho(heard: string, leelaText: string, overlapLimit: num
   if (heardWords.length === 0) return true;
   if (!leelaText.trim()) return false;
 
-  // Immediate English & Tanglish barge-in cues always interrupt Leela
+  // Immediate English & Tamil/Tanglish barge-in cues always interrupt Leela
   const interruptCues =
-    /^(stop|wait|hold|hey|leela|no|listen|pause|actually|ok|okay|yo|illa|nillu|podhum|sollu|seri|one\s*sec|iru)\b/i;
+    /^(stop|wait|hold|hey|leela|no|listen|pause|actually|ok|okay|yo|illa|nillu|podhum|sollu|seri|one\s*sec|iru|நில்லு|இரு|போதும்|சொல்லு)\b/i;
   if (interruptCues.test(heard.trim())) return false;
 
   const spokenNorm = ` ${normalizeWords(leelaText).join(' ')} `;
@@ -183,6 +186,7 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
   const [lastUserLine, setLastUserLine] = useState('');
   const [lastLeelaLine, setLastLeelaLine] = useState('');
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [activeLaunchTarget, setActiveLaunchTarget] = useState<LaunchTarget | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [typedText, setTypedText] = useState('');
   const [interruptedFlash, setInterruptedFlash] = useState(false);
@@ -416,8 +420,9 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
         const utter = new SpeechSynthesisUtterance(clean);
         const voices = window.speechSynthesis.getVoices();
         const lang = languageRef.current;
+        const isTamil = lang === 'tamil' || containsTamilScript(clean);
         const preferred =
-          (lang === 'tamil'
+          (isTamil
             ? voices.find((v) => /ta[-_]IN/i.test(v.lang))
             : voices.find(
                 (v) =>
@@ -429,9 +434,9 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
               v.name
             )
           ) ??
-          voices.find((v) => (lang === 'tamil' ? /^ta/i : /^en/i).test(v.lang));
+          voices.find((v) => (isTamil ? /^ta/i : /^en/i).test(v.lang));
         if (preferred) utter.voice = preferred;
-        utter.lang = lang === 'tamil' ? 'ta-IN' : 'en-IN';
+        utter.lang = isTamil ? 'ta-IN' : 'en-IN';
         utter.rate = speechRateRef.current;
         utter.pitch = 1.1;
         utter.onend = () => resolve();
@@ -482,7 +487,10 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
           workspaceId: activeWorkspace.id,
           text,
           emotion: replyEmotion,
-          language: languageRef.current,
+          language:
+            containsTamilScript(text) || detectLanguageFromText(text) === 'tanglish'
+              ? 'tamil'
+              : languageRef.current,
           voicePreset: voicePresetRef.current,
         }),
       });
@@ -553,6 +561,7 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
     busyRef.current = true;
     setInterimText('');
     setLastUserLine(clean);
+    setActiveLaunchTarget(null);
     setErrorMsg(null);
     setStickerKey('curious');
     setEmotion('thinking');
@@ -581,6 +590,11 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
 
       const userMsg = data.userMessage as LeelaMessageDTO;
       const replyMsg = data.replyMessage as LeelaMessageDTO;
+      if (data.launchTarget && typeof data.launchTarget === 'object') {
+        const target = data.launchTarget as LaunchTarget;
+        setActiveLaunchTarget(target);
+        tryOpenLaunchTarget(target);
+      }
       onTurnMessages(userMsg, replyMsg);
 
       await speakLeela({
@@ -785,6 +799,7 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
     setVoiceNote(null);
     setInterimText('');
     setLastUserLine('');
+    setActiveLaunchTarget(null);
     setTypedText('');
     setPhase('starting');
 
@@ -1061,6 +1076,12 @@ export const LeelaCallModal: React.FC<LeelaCallModalProps> = ({
                 <span>{lastUserLine}</span>
               )}
             </p>
+          )}
+
+          {activeLaunchTarget && (
+            <div className="max-w-md mx-auto">
+              <LaunchTargetCard target={activeLaunchTarget} compact tone="purple" />
+            </div>
           )}
 
           {lastLeelaLine && (

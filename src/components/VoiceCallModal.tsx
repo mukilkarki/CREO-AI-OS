@@ -11,6 +11,15 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
 import { AgentAvatar } from '../lib/agentVisuals.tsx';
+import { LaunchTargetCard } from './LaunchTargetCard.tsx';
+import { tryOpenLaunchTarget, type LaunchTarget } from '../shared/appLauncher.ts';
+import {
+  base64ToAudioBlobUrl,
+  containsTamilScript,
+  detectLanguageFromText,
+  pickBestBrowserVoice,
+  type SpeechLanguagePref,
+} from '../shared/tamilSpeech.ts';
 import type {
   AgentDTO,
   ApprovalDTO,
@@ -93,7 +102,7 @@ function stripMarkdownForSpeech(text: string): string {
 function normalizeWords(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 0);
 }
@@ -111,8 +120,8 @@ function isLikelySpeakerEcho(
   if (heardWords.length === 0) return true;
   if (!agentText.trim()) return false;
 
-  // Common short barge-in cues always interrupt immediately
-  const interruptCues = /^(stop|wait|hold|hey|no|cancel|pause|excuse|listen|actually|nope|enough|quiet|ok|okay|yo)\b/i;
+  // Common short barge-in cues (English & Tamil/Tanglish) always interrupt immediately
+  const interruptCues = /^(stop|wait|hold|hey|no|cancel|pause|excuse|listen|actually|nope|enough|quiet|ok|okay|yo|iru|nillu|podhum|sollu|நில்லு|இரு|போதும்|சொல்லு)\b/i;
   if (interruptCues.test(heard.trim())) return false;
 
   const agentNormalized = ` ${normalizeWords(agentText).join(' ')} `;
@@ -124,7 +133,7 @@ function isLikelySpeakerEcho(
 }
 
 /**
- * Detects an explicit spoken "wait" interrupt cue while the agent is speaking/thinking.
+ * Detects an explicit spoken "wait" / "நில்லு" / "இரு" interrupt cue while the agent is speaking/thinking.
  * Bare "wait" stops speech and listens quietly; "wait, <follow-up>" interrupts and forwards the follow-up.
  */
 function parseWaitInterrupt(
@@ -132,8 +141,16 @@ function parseWaitInterrupt(
   agentText = ''
 ): { matched: boolean; remainder: string } {
   const clean = text.trim();
-  if (!clean || !/\bwait\b/i.test(clean)) {
+  const hasTamilCue = /(நில்லு|நில்|இரு|போதும்|நிறுத்து|\b(?:iru|nillu|podhum)\b)/i.test(clean);
+  if (!clean || (!/\bwait\b/i.test(clean) && !hasTamilCue)) {
     return { matched: false, remainder: '' };
+  }
+  if (hasTamilCue && !/\bwait\b/i.test(clean)) {
+    const rest = clean
+      .replace(/(நில்லு|நில்|இரு|போதும்|நிறுத்து|\b(?:iru|nillu|podhum)\b)/i, '')
+      .replace(/^[\s,.:;!?-]+/, '')
+      .trim();
+    return { matched: true, remainder: rest };
   }
   const wordCount = normalizeWords(clean).length;
   if (wordCount > 4 && agentText.trim() && isLikelySpeakerEcho(clean, agentText, 0.72)) {
@@ -224,11 +241,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [lastUserLine, setLastUserLine] = useState('');
   const [lastAgentLine, setLastAgentLine] = useState('');
   const [liveActionNotice, setLiveActionNotice] = useState<string | null>(null);
+  const [activeLaunchTarget, setActiveLaunchTarget] = useState<LaunchTarget | null>(null);
+  const [callLanguage, setCallLanguage] = useState<SpeechLanguagePref>('auto');
+  const [hdVoice, setHdVoice] = useState(false);
   const [typedFallback, setTypedFallback] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState('');
-  const [speechRate, setSpeechRate] = useState<number>(1.08);
+  const [speechRate, setSpeechRate] = useState<number>(1.04);
 
   const activeConvIdRef = useRef<number | null>(conversationId);
   const recognitionRef = useRef<MinimalSpeechRecognition | null>(null);
@@ -269,6 +289,12 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const speakBufferRef = useRef('');
   const hasQueuedAnyRef = useRef(false);
 
+  const callLanguageRef = useRef<SpeechLanguagePref>(callLanguage);
+  const hdVoiceRef = useRef(hdVoice);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioUrlRef = useRef<string | null>(null);
+
   const sttSupported = Boolean(getSpeechRecognitionCtor());
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
@@ -306,6 +332,18 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       stopSpeechQueue();
     }
   }, [speakerMuted]);
+
+  useEffect(() => {
+    callLanguageRef.current = callLanguage;
+    if (callOpenRef.current && recognitionRef.current && !micMutedRef.current) {
+      stopRecognition();
+      window.setTimeout(() => ensureListening(), 80);
+    }
+  }, [callLanguage]);
+
+  useEffect(() => {
+    hdVoiceRef.current = hdVoice;
+  }, [hdVoice]);
 
   // Prefer crisp low-latency local OS English voices first
   useEffect(() => {
@@ -419,6 +457,31 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     isSpeakingRef.current = false;
     activeUtteranceRef.current = null;
     agentSpokenTextRef.current = '';
+    if (ttsAbortRef.current) {
+      try {
+        ttsAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+      ttsAbortRef.current = null;
+    }
+    if (activeAudioRef.current) {
+      try {
+        activeAudioRef.current.pause();
+        activeAudioRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      activeAudioRef.current = null;
+    }
+    if (activeAudioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(activeAudioUrlRef.current);
+      } catch {
+        // ignore
+      }
+      activeAudioUrlRef.current = null;
+    }
     if (ttsSupported) {
       try {
         window.speechSynthesis.cancel();
@@ -576,7 +639,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
-      rec.lang = navigator.language || 'en-US';
+      rec.lang =
+        callLanguageRef.current === 'tamil'
+          ? 'ta-IN'
+          : callLanguageRef.current === 'english'
+          ? 'en-IN'
+          : navigator.language?.startsWith('ta')
+          ? 'ta-IN'
+          : 'en-IN';
 
       rec.onresult = (event) => {
         if (micMutedRef.current || !callOpenRef.current) return;
@@ -734,9 +804,15 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     setPhase('speaking');
 
     const utter = new SpeechSynthesisUtterance(clean);
-    const chosen = voicesRef.current.find((v) => v.voiceURI === selectedVoiceRef.current);
+    const isTamilChunk =
+      callLanguageRef.current === 'tamil' || containsTamilScript(clean);
+    const chosen = isTamilChunk
+      ? pickBestBrowserVoice(voicesRef.current, 'ta-IN')
+      : voicesRef.current.find((v) => v.voiceURI === selectedVoiceRef.current) ??
+        pickBestBrowserVoice(voicesRef.current, 'en-IN');
     if (chosen) utter.voice = chosen;
-    utter.rate = speechRateRef.current;
+    utter.lang = isTamilChunk ? 'ta-IN' : 'en-IN';
+    utter.rate = isTamilChunk ? Math.min(1.0, speechRateRef.current) : speechRateRef.current;
     utter.pitch = 1.0;
     activeUtteranceRef.current = utter;
 
@@ -773,6 +849,80 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     pumpSpeechQueue(gen);
   };
 
+  const speakWithNaturalGeminiTts = async (text: string, gen: number): Promise<boolean> => {
+    if (turnGenRef.current !== gen || speakerMutedRef.current || !callOpenRef.current) {
+      return true;
+    }
+    const clean = stripMarkdownForSpeech(text).slice(0, 900);
+    if (!clean) return true;
+
+    const isTamil =
+      callLanguageRef.current === 'tamil' ||
+      containsTamilScript(clean) ||
+      detectLanguageFromText(clean) === 'tanglish';
+    const langCode: 'ta-IN' | 'en-IN' = isTamil ? 'ta-IN' : 'en-IN';
+
+    const ctrl = new AbortController();
+    ttsAbortRef.current = ctrl;
+    isSpeakingRef.current = true;
+    agentSpokenTextRef.current = clean;
+    ttsStartedAtRef.current = performance.now();
+    setPhase('speaking');
+
+    try {
+      const res = await authFetch('/api/voice/tts', {
+        method: 'POST',
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          text: clean,
+          language: langCode,
+          voice: isTamil ? 'Kore' : 'Zephyr',
+          tone: 'warm, clear, and natural on a live phone call',
+        }),
+      });
+      if (turnGenRef.current !== gen || !callOpenRef.current || ctrl.signal.aborted) {
+        return true;
+      }
+      if (!res.ok) return false;
+      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+      if (!data.audioBase64 || turnGenRef.current !== gen || !callOpenRef.current) {
+        return false;
+      }
+      const url = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+      activeAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      audio.preservesPitch = true;
+      audio.playbackRate = isTamil ? Math.min(1.05, speechRateRef.current) : speechRateRef.current;
+      activeAudioRef.current = audio;
+
+      await new Promise<void>((resolve) => {
+        audio.onended = () => resolve();
+        audio.onerror = () => resolve();
+        audio.play().catch(() => resolve());
+      });
+      return true;
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError' || turnGenRef.current !== gen) {
+        return true;
+      }
+      return false;
+    } finally {
+      if (activeAudioRef.current) activeAudioRef.current = null;
+      if (activeAudioUrlRef.current) {
+        try {
+          URL.revokeObjectURL(activeAudioUrlRef.current);
+        } catch {
+          // ignore
+        }
+        activeAudioUrlRef.current = null;
+      }
+      if (ttsAbortRef.current === ctrl) ttsAbortRef.current = null;
+      if (turnGenRef.current === gen) {
+        isSpeakingRef.current = false;
+      }
+    }
+  };
+
   const sendVoiceTurn = async (text: string) => {
     const cleaned = text.trim();
     if (!cleaned || !callOpenRef.current) return;
@@ -792,6 +942,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     setLastUserLine(cleaned);
     setLastAgentLine('');
     setLiveActionNotice(null);
+    setActiveLaunchTarget(null);
     setInterimTranscript('');
     setErrorMsg(null);
     setPhase('thinking');
@@ -815,6 +966,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           mode: 'single' as OrchestrationMode,
           selectedAgentId: agent?.id ?? null,
           voiceMode: true,
+          preferredLanguage: callLanguageRef.current,
         }),
       });
 
@@ -850,21 +1002,33 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               } else if (event.type === 'agent_delta' && event.text) {
                 fullReply += event.text;
                 setLastAgentLine(fullReply);
-                speakBufferRef.current += event.text;
-                const { chunks, remainder } = extractSpeakableChunks(
-                  speakBufferRef.current,
-                  hasQueuedAnyRef.current
-                );
-                speakBufferRef.current = remainder;
-                for (const c of chunks) {
-                  enqueueSpeechChunk(c, gen);
+                const useNaturalTts =
+                  hdVoiceRef.current ||
+                  callLanguageRef.current === 'tamil' ||
+                  containsTamilScript(fullReply) ||
+                  containsTamilScript(cleaned) ||
+                  detectLanguageFromText(cleaned) === 'tanglish';
+                if (!useNaturalTts) {
+                  speakBufferRef.current += event.text;
+                  const { chunks, remainder } = extractSpeakableChunks(
+                    speakBufferRef.current,
+                    hasQueuedAnyRef.current
+                  );
+                  speakBufferRef.current = remainder;
+                  for (const c of chunks) {
+                    enqueueSpeechChunk(c, gen);
+                  }
                 }
               } else if (event.type === 'agent_done') {
                 if (event.content && !fullReply) {
                   fullReply = event.content;
-                  speakBufferRef.current = event.content;
                 }
                 setLastAgentLine(fullReply || event.content || '');
+              } else if (event.type === 'launch_target' && event.target) {
+                const target = event.target as LaunchTarget;
+                setActiveLaunchTarget(target);
+                setLiveActionNotice(`Opening ${target.name}`);
+                tryOpenLaunchTarget(target);
               } else if (event.type === 'integration_used' && event.label) {
                 setLiveActionNotice(`Live data: ${event.label}`);
               } else if (event.type === 'action_executed' && event.summary) {
@@ -883,12 +1047,30 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
       if (turnGenRef.current !== gen) return;
 
-      const tail = speakBufferRef.current.trim();
-      speakBufferRef.current = '';
-      if (tail) {
-        enqueueSpeechChunk(tail, gen);
-      } else if (!hasQueuedAnyRef.current && fullReply.trim()) {
-        enqueueSpeechChunk(fullReply.trim(), gen);
+      const finalSpokenText = fullReply.trim();
+      const shouldUseGeminiTts =
+        !speakerMutedRef.current &&
+        finalSpokenText.length > 0 &&
+        !hasQueuedAnyRef.current &&
+        (hdVoiceRef.current ||
+          callLanguageRef.current === 'tamil' ||
+          containsTamilScript(finalSpokenText) ||
+          containsTamilScript(cleaned) ||
+          detectLanguageFromText(cleaned) === 'tanglish');
+
+      if (shouldUseGeminiTts) {
+        const played = await speakWithNaturalGeminiTts(finalSpokenText, gen);
+        if (!played && turnGenRef.current === gen) {
+          enqueueSpeechChunk(finalSpokenText, gen);
+        }
+      } else {
+        const tail = speakBufferRef.current.trim();
+        speakBufferRef.current = '';
+        if (tail) {
+          enqueueSpeechChunk(tail, gen);
+        } else if (!hasQueuedAnyRef.current && finalSpokenText) {
+          enqueueSpeechChunk(finalSpokenText, gen);
+        }
       }
 
       streamFinishedRef.current = true;
@@ -920,6 +1102,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     setSpeakerMuted(false);
     setLastUserLine('');
     setLastAgentLine('');
+    setActiveLaunchTarget(null);
+    setLiveActionNotice(null);
     setInterimTranscript('');
     setErrorMsg(null);
     if (sttSupported) {
@@ -1027,9 +1211,47 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     >
       <div className="w-full max-w-md rounded-3xl border border-[#2D3E34] bg-[#111714] p-7 shadow-2xl flex flex-col items-center text-center gap-5">
         {/* Call Metadata */}
-        <div className="w-full flex items-center justify-between text-xs text-[#8FA097]">
-          <span>Fast Voice Call · Say &ldquo;wait&rdquo; to interrupt</span>
+        <div className="w-full flex items-center justify-between gap-2 text-xs text-[#8FA097]">
+          <span>Voice Call · Auto Tamil &amp; App Open</span>
           <span className="font-mono tabular-nums">{formatDuration(elapsedSec)}</span>
+        </div>
+
+        {/* Language & HD Natural Voice Switcher */}
+        <div className="w-full flex flex-wrap items-center justify-center gap-2">
+          <div className="inline-flex items-center rounded-full border border-[#28352E] bg-[#18201C] p-0.5">
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 'tamil', label: 'தமிழ்' },
+                { id: 'english', label: 'EN' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setCallLanguage(opt.id)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  callLanguage === opt.id
+                    ? 'bg-[#21382B] text-[#5BE49B]'
+                    : 'text-[#8FA097] hover:text-[#EBF2EE]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setHdVoice((v) => !v)}
+            title="Use natural studio voice for English too (Tamil always uses natural voice)"
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              hdVoice
+                ? 'border-[#4ADE80]/50 bg-[#21382B] text-[#5BE49B]'
+                : 'border-[#28352E] bg-[#18201C] text-[#8FA097] hover:text-[#EBF2EE]'
+            }`}
+          >
+            HD Voice {hdVoice ? 'On' : 'Auto'}
+          </button>
         </div>
 
         {/* Interactive Avatar Orb with live mic energy ring */}
@@ -1123,6 +1345,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           {liveActionNotice && (
             <div className="inline-flex items-center rounded-full border border-[#4ADE80]/35 bg-[#4ADE80]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#BFF5D2]">
               {liveActionNotice}
+            </div>
+          )}
+          {activeLaunchTarget && (
+            <div className="pt-1">
+              <LaunchTargetCard target={activeLaunchTarget} compact />
             </div>
           )}
           {lastAgentLine && (

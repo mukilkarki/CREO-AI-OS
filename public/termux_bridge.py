@@ -5,6 +5,7 @@ CREO AI OS - Localhost Termux Android Bridge
 Binds strictly to 127.0.0.1:8787 (never 0.0.0.0).
 Requires CREO_BRIDGE_TOKEN Bearer auth on every command request.
 Uses strict allowlisted commands with subprocess.run(..., shell=False).
+Supports Chrome Private Network Access (HTTPS -> 127.0.0.1) preflights cleanly.
 
 Setup in Termux:
   pkg update && pkg install python termux-api
@@ -14,22 +15,25 @@ Setup in Termux:
   python termux_bridge.py
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
 import os
 import re
 import subprocess
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CREO_BRIDGE_PORT", "8787"))
 TOKEN = os.environ.get("CREO_BRIDGE_TOKEN", "").strip()
 ALLOWED_ORIGIN = os.environ.get("CREO_ALLOWED_ORIGIN", "").strip().rstrip("/")
+IGNORED_PLACEHOLDER_ORIGIN = "YOUR-CREO-DOMAIN" in ALLOWED_ORIGIN
 
 PACKAGE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$")
 PHONE_RE = re.compile(r"^\+?[0-9*#]{3,20}$")
+DISCONNECT_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)
 
 # Safe Android settings panels for non-rooted devices
 SETTINGS_ACTIONS = {
@@ -65,11 +69,17 @@ def run_cmd(args, timeout=8):
 def is_origin_allowed(origin: str) -> bool:
     if not origin:
         return True
-    origin = origin.rstrip("/")
-    if ALLOWED_ORIGIN and origin == ALLOWED_ORIGIN:
+    cleaned = origin.strip().rstrip("/")
+    if ALLOWED_ORIGIN and not IGNORED_PLACEHOLDER_ORIGIN and cleaned == ALLOWED_ORIGIN:
         return True
-    parsed = urlparse(origin)
-    return parsed.scheme in ("http", "https") and parsed.hostname in ("localhost", "127.0.0.1")
+    parsed = urlparse(cleaned)
+    hostname = (parsed.hostname or "").lower()
+    if parsed.scheme in ("http", "https") and hostname in ("localhost", "127.0.0.1"):
+        return True
+    # Allow HTTPS Cloud Run / AI Studio app origins when paired with strict Bearer token auth.
+    if parsed.scheme == "https" and hostname.endswith(".run.app") and len(hostname) > len(".run.app"):
+        return True
+    return False
 
 
 def open_settings_panel(panel_key: str):
@@ -112,31 +122,34 @@ def toggle_radio(radio: str, state: str):
     }
 
 
-def get_status():
-    battery = None
-    code, out, _ = run_cmd(["termux-battery-status"])
+def _read_termux_json(command: str, timeout: int = 3):
+    code, out, _ = run_cmd([command], timeout=timeout)
     if code == 0 and out:
         try:
-            battery = json.loads(out)
+            data = json.loads(out)
+            return data if isinstance(data, dict) else None
         except json.JSONDecodeError:
-            battery = None
+            return None
+    return None
 
-    wifi = None
-    wcode, wout, _ = run_cmd(["termux-wifi-connectioninfo"])
-    if wcode == 0 and wout:
-        try:
-            wifi = json.loads(wout)
-        except json.JSONDecodeError:
-            wifi = None
+
+def get_status():
+    # Run both queries concurrently with a short timeout so a missing or stalled
+    # Termux:API companion app never blocks /status from connecting quickly.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        battery_future = pool.submit(_read_termux_json, "termux-battery-status", 3)
+        wifi_future = pool.submit(_read_termux_json, "termux-wifi-connectioninfo", 3)
+        battery = battery_future.result()
+        wifi = wifi_future.result()
 
     return {
         "ok": True,
         "service": "creo-termux-bridge",
         "battery": battery,
         "wifi": {
-            "ssid": wifi.get("ssid") if isinstance(wifi, dict) else None,
-            "ip": wifi.get("ip") if isinstance(wifi, dict) else None,
-            "supplicant_state": wifi.get("supplicant_state") if isinstance(wifi, dict) else None,
+            "ssid": wifi.get("ssid"),
+            "ip": wifi.get("ip"),
+            "supplicant_state": wifi.get("supplicant_state"),
         }
         if isinstance(wifi, dict)
         else None,
@@ -244,20 +257,45 @@ def handle_action(action: str, payload: dict):
     return {"ok": False, "error": f"Action '{action}' is not in the allowlist."}
 
 
+class BridgeServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class BridgeHandler(BaseHTTPRequestHandler):
-    def _send_json(self, code: int, body: dict):
-        origin = self.headers.get("Origin", "")
-        raw = json.dumps(body).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
+    protocol_version = "HTTP/1.1"
+
+    def _request_path(self) -> str:
+        return urlparse(self.path).path
+
+    def _send_cors_headers(self, origin: str):
         if origin and is_origin_allowed(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        # Required by Chrome / Android WebView when an HTTPS page calls http://127.0.0.1
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Authorization, Content-Type, Access-Control-Request-Private-Network",
+        )
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.end_headers()
-        self.wfile.write(raw)
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+
+    def _send_json(self, code: int, body: dict):
+        origin = self.headers.get("Origin", "")
+        raw = json.dumps(body).encode("utf-8")
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self._send_cors_headers(origin)
+            self.end_headers()
+            self.wfile.write(raw)
+        except DISCONNECT_ERRORS:
+            # Browser cancelled or reset the socket (common during preflight/retry).
+            return
 
     def _authorized(self) -> bool:
         auth = self.headers.get("Authorization", "")
@@ -269,18 +307,33 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         origin = self.headers.get("Origin", "")
         if origin and not is_origin_allowed(origin):
-            self._send_json(403, {"ok": False, "error": "Origin not allowed."})
+            sys.stdout.write(f"[CREO-Termux] Blocked OPTIONS origin: {origin}\n")
+            self._send_json(
+                403,
+                {"ok": False, "error": f"Origin not allowed: {origin}. Set CREO_ALLOWED_ORIGIN."},
+            )
             return
-        self._send_json(200, {"ok": True})
+        try:
+            self.send_response(204)
+            self._send_cors_headers(origin)
+            self.end_headers()
+        except DISCONNECT_ERRORS:
+            return
 
     def do_GET(self):
-        if not is_origin_allowed(self.headers.get("Origin", "")):
-            self._send_json(403, {"ok": False, "error": "Origin not allowed."})
+        origin = self.headers.get("Origin", "")
+        if origin and not is_origin_allowed(origin):
+            sys.stdout.write(f"[CREO-Termux] Blocked GET origin: {origin}\n")
+            self._send_json(
+                403,
+                {"ok": False, "error": f"Origin not allowed: {origin}. Set CREO_ALLOWED_ORIGIN."},
+            )
             return
-        if self.path == "/health":
+        path = self._request_path()
+        if path == "/health":
             self._send_json(200, {"ok": True, "service": "creo-termux-bridge", "authRequired": True})
             return
-        if self.path == "/status":
+        if path == "/status":
             if not self._authorized():
                 self._send_json(401, {"ok": False, "error": "Missing or invalid bearer token."})
                 return
@@ -289,10 +342,15 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": "Not found."})
 
     def do_POST(self):
-        if not is_origin_allowed(self.headers.get("Origin", "")):
-            self._send_json(403, {"ok": False, "error": "Origin not allowed."})
+        origin = self.headers.get("Origin", "")
+        if origin and not is_origin_allowed(origin):
+            sys.stdout.write(f"[CREO-Termux] Blocked POST origin: {origin}\n")
+            self._send_json(
+                403,
+                {"ok": False, "error": f"Origin not allowed: {origin}. Set CREO_ALLOWED_ORIGIN."},
+            )
             return
-        if self.path != "/action":
+        if self._request_path() != "/action":
             self._send_json(404, {"ok": False, "error": "Not found."})
             return
         if not self._authorized():
@@ -304,6 +362,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 self._send_json(413, {"ok": False, "error": "Payload too large."})
                 return
             data = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+        except DISCONNECT_ERRORS:
+            return
         except (ValueError, json.JSONDecodeError):
             self._send_json(400, {"ok": False, "error": "Invalid JSON body."})
             return
@@ -326,8 +386,14 @@ def main():
         )
         sys.exit(1)
 
-    server = HTTPServer((HOST, PORT), BridgeHandler)
-    print(f"CREO AI OS Termux bridge listening on http://{HOST}:{PORT} (localhost only)")
+    server = BridgeServer((HOST, PORT), BridgeHandler)
+    print(f"CREO AI OS Termux bridge listening on http://{HOST}:{PORT} (localhost only, threaded, PNA enabled)")
+    if IGNORED_PLACEHOLDER_ORIGIN:
+        print("Note: Ignoring placeholder CREO_ALLOWED_ORIGIN value; allowing localhost and https://*.run.app.")
+    elif ALLOWED_ORIGIN:
+        print(f"Allowed custom origin: {ALLOWED_ORIGIN} (plus localhost and https://*.run.app)")
+    else:
+        print("Allowed origins: localhost, 127.0.0.1, and https://*.run.app (Bearer token required)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

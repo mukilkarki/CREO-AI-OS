@@ -8,6 +8,13 @@ import {
   type LeelaStickerKey,
   type LeelaVoicePresetId,
 } from '../../shared/leela.ts';
+import {
+  buildNaturalTtsStyle,
+  containsTamilScript,
+  detectLanguageFromText,
+  getTamilSystemDirective,
+} from '../../shared/tamilSpeech.ts';
+import { detectLaunchCommand } from '../../shared/appLauncher.ts';
 
 const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -25,14 +32,18 @@ Signature when naturally fitting: "Always here for a lovely conversation ♡"
 Always respond with valid JSON: { "reply": string, "emotion": string, "sticker": one of ${LEELA_STICKERS.map((s) => s.key).join(', ')} }.
 `.trim();
 
-function languageDirective(lang: LeelaLanguage): string {
-  if (lang === 'tamil') {
-    return 'LANGUAGE MODE: Respond naturally in warm conversational Tamil.';
+function languageDirective(lang: LeelaLanguage, userText: string, voiceMode?: boolean): string {
+  const detected = detectLanguageFromText(userText);
+  if (lang === 'tamil' || detected === 'tamil') {
+    return `${getTamilSystemDirective(Boolean(voiceMode))}\nStay in Leela's warm, caring, expressive companion personality.`;
   }
-  if (lang === 'english') {
+  if (lang === 'english' && detected === 'english') {
     return 'LANGUAGE MODE: Respond naturally in warm, casual, expressive English.';
   }
-  return 'LANGUAGE MODE: Default to natural Tanglish (mix Tamil words written in English script + casual English warmly).';
+  if (detected === 'tanglish') {
+    return 'LANGUAGE MODE: The user spoke/wrote in Tanglish/Tamil. Respond naturally in warm everyday Tamil (Tamil script or very natural conversational Tamil/Tanglish matching their tone). If this is a voice call, prefer clear natural Tamil script so pronunciation sounds crystal clear and authentic.';
+  }
+  return 'LANGUAGE MODE: Default to natural Tanglish (mix Tamil words written in English script + casual English warmly). If the user uses Tamil, reply naturally in clear conversational Tamil.';
 }
 
 export async function generateLeelaReply(params: {
@@ -59,6 +70,11 @@ export async function generateLeelaReply(params: {
     ? '\nVOICE CALL MODE: Reply in 1 to 2 short, warm, natural spoken sentences (no markdown or bullet points).'
     : '';
 
+  const launchTarget = detectLaunchCommand(text);
+  const launchNote = launchTarget
+    ? `\nDIRECT ACTION COMPLETED: You are opening ${launchTarget.name} (${launchTarget.url}) right now. Confirm this warmly and briefly in the user's language.`
+    : '';
+
   const provider = getProvider('gemini');
   const result = await provider.generateJson<{
     reply: string;
@@ -67,7 +83,7 @@ export async function generateLeelaReply(params: {
   }>({
     modelId,
     thinkingLevel,
-    systemInstruction: `${LEELA_SYSTEM_PROMPT}\n\n${languageDirective(language)}${voiceDirective}${
+    systemInstruction: `${LEELA_SYSTEM_PROMPT}\n\n${languageDirective(language, text, voiceMode)}${voiceDirective}${launchNote}${
       displayName ? `\nThe user's name is ${displayName}. Use it occasionally and naturally.` : ''
     }`,
     input: `${historyText ? `Recent conversation:\n${historyText}\n\n` : ''}User just ${
@@ -92,6 +108,7 @@ export async function generateLeelaReply(params: {
     emotion: (result.data.emotion || 'caring').trim().slice(0, 30),
     sticker,
     modelId: result.modelId,
+    ...(launchTarget ? { launchTarget } : {}),
     usageEvent: {
       provider: result.provider,
       modelId: result.modelId,
@@ -116,8 +133,13 @@ export async function synthesizeLeelaSpeechStateless(params: {
   const spoken = cleanLeelaTextForSpeech(params.text).slice(0, 750);
   if (!spoken) throw new Error('No speakable text provided.');
   const preset = getLeelaVoicePreset(params.voicePreset);
-  const speechLang = params.language === 'tamil' ? 'ta-IN' : 'en-IN';
-  const style = `Young female companion voice. Warm, clear, natural tone (${params.emotion || 'warm'}).`;
+  const useTamil =
+    params.language === 'tamil' ||
+    containsTamilScript(spoken) ||
+    detectLanguageFromText(spoken) === 'tanglish';
+  const speechLang: 'ta-IN' | 'en-IN' = useTamil ? 'ta-IN' : 'en-IN';
+  const baseStyle = buildNaturalTtsStyle({ language: speechLang, tone: params.emotion || 'warm' });
+  const style = `Young female companion voice. ${baseStyle}`;
   const startedAt = Date.now();
 
   const interaction = await audioAi.interactions.create({
@@ -137,9 +159,73 @@ export async function synthesizeLeelaSpeechStateless(params: {
     mimeType: 'audio/wav',
     modelId: preset.modelId,
     voice: preset.voice,
+    language: speechLang,
     usageEvent: {
       provider: 'gemini',
       modelId: preset.modelId,
+      eventType: 'tts',
+      inputTokens: Math.ceil(spoken.length / 4),
+      outputTokens: 0,
+      totalTokens: Math.ceil(spoken.length / 4),
+      latencyMs,
+    },
+  };
+}
+
+const ALLOWED_TTS_VOICES = new Set(['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir']);
+
+export async function synthesizeVoiceSpeechStateless(params: {
+  text: string;
+  language?: 'auto' | 'ta-IN' | 'en-IN';
+  voice?: string;
+  tone?: string;
+}) {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  const spoken = cleanLeelaTextForSpeech(params.text).slice(0, 900);
+  if (!spoken) throw new Error('No speakable text provided.');
+
+  const resolvedLang: 'ta-IN' | 'en-IN' =
+    params.language === 'ta-IN'
+      ? 'ta-IN'
+      : params.language === 'en-IN'
+      ? 'en-IN'
+      : containsTamilScript(spoken) || detectLanguageFromText(spoken) === 'tanglish'
+      ? 'ta-IN'
+      : 'en-IN';
+
+  const voice = params.voice && ALLOWED_TTS_VOICES.has(params.voice)
+    ? params.voice
+    : resolvedLang === 'ta-IN'
+    ? 'Kore'
+    : 'Zephyr';
+
+  const style = buildNaturalTtsStyle({ language: resolvedLang, tone: params.tone });
+  const startedAt = Date.now();
+  const modelId = 'gemini-3.8-flash-lite-tts';
+
+  const interaction = await audioAi.interactions.create({
+    model: modelId,
+    input: [{ type: 'text', text: spoken, annotations: [{ type: 'speech_metadata', style }] }],
+    response_format: { type: 'audio' },
+    generation_config: { speech_config: [{ language: resolvedLang, voice }] },
+    store: false,
+  });
+
+  const audio = interaction.output_audio;
+  if (!audio?.data) throw new Error('Voice synthesis returned no audio.');
+  const latencyMs = Date.now() - startedAt;
+
+  return {
+    audioBase64: audio.data,
+    mimeType: 'audio/wav',
+    modelId,
+    voice,
+    language: resolvedLang,
+    usageEvent: {
+      provider: 'gemini',
+      modelId,
       eventType: 'tts',
       inputTokens: Math.ceil(spoken.length / 4),
       outputTokens: 0,
