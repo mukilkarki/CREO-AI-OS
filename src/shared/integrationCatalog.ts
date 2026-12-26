@@ -1,0 +1,90 @@
+import type { IntegrationProvider } from './types.ts';
+
+export interface IntegrationCatalogDef {
+  provider: IntegrationProvider;
+  displayName: string;
+  mainAgent: string;
+  authKind: 'builtin' | 'free_api' | 'google_workspace' | 'env_key' | 'enterprise_only';
+  envVar?: string;
+  scopes: string[];
+}
+
+export const INTEGRATION_CATALOG: readonly IntegrationCatalogDef[] = [
+  { provider: 'gemini', displayName: 'Gemini', mainAgent: 'Intelligence Agent', authKind: 'builtin', envVar: 'GEMINI_API_KEY', scopes: [] },
+  { provider: 'openrouter', displayName: 'OpenRouter', mainAgent: 'Model Router Agent', authKind: 'env_key', envVar: 'OPENROUTER_API_KEY', scopes: [] },
+  {
+    provider: 'gmail',
+    displayName: 'Gmail',
+    mainAgent: 'Email Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send'],
+  },
+  {
+    provider: 'google_calendar',
+    displayName: 'Google Calendar',
+    mainAgent: 'Scheduling Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/calendar.events'],
+  },
+  {
+    provider: 'google_drive',
+    displayName: 'Google Drive',
+    mainAgent: 'File Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/drive.file'],
+  },
+  {
+    provider: 'google_docs',
+    displayName: 'Google Docs',
+    mainAgent: 'Document Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+  },
+  {
+    provider: 'google_sheets',
+    displayName: 'Google Sheets',
+    mainAgent: 'Data Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+  },
+  { provider: 'github', displayName: 'GitHub', mainAgent: 'Developer Agent', authKind: 'env_key', envVar: 'GITHUB_TOKEN', scopes: [] },
+  { provider: 'vercel', displayName: 'Vercel', mainAgent: 'Deployment Agent', authKind: 'env_key', envVar: 'VERCEL_TOKEN', scopes: [] },
+  { provider: 'supabase', displayName: 'Supabase', mainAgent: 'Database Agent', authKind: 'env_key', envVar: 'SUPABASE_URL', scopes: [] },
+  { provider: 'neon', displayName: 'Neon', mainAgent: 'Database Agent', authKind: 'env_key', envVar: 'NEON_API_KEY', scopes: [] },
+  { provider: 'notion', displayName: 'Notion', mainAgent: 'Knowledge Agent', authKind: 'env_key', envVar: 'NOTION_API_KEY', scopes: [] },
+  { provider: 'telegram', displayName: 'Telegram', mainAgent: 'Communication Agent', authKind: 'env_key', envVar: 'TELEGRAM_BOT_TOKEN', scopes: [] },
+  { provider: 'discord', displayName: 'Discord', mainAgent: 'Communication Agent', authKind: 'env_key', envVar: 'DISCORD_BOT_TOKEN', scopes: [] },
+  { provider: 'n8n', displayName: 'n8n', mainAgent: 'Automation Agent', authKind: 'env_key', envVar: 'N8N_WEBHOOK_URL', scopes: [] },
+  { provider: 'cloudinary', displayName: 'Cloudinary', mainAgent: 'Media Agent', authKind: 'env_key', envVar: 'CLOUDINARY_URL', scopes: [] },
+  { provider: 'youtube', displayName: 'YouTube', mainAgent: 'Research Agent', authKind: 'env_key', envVar: 'YOUTUBE_API_KEY', scopes: [] },
+  { provider: 'wikipedia', displayName: 'Wikipedia', mainAgent: 'Research Agent', authKind: 'free_api', scopes: [] },
+  { provider: 'open_meteo', displayName: 'Open-Meteo', mainAgent: 'Weather Agent', authKind: 'free_api', scopes: [] },
+  { provider: 'sentry', displayName: 'Sentry', mainAgent: 'Monitoring Agent', authKind: 'env_key', envVar: 'SENTRY_AUTH_TOKEN', scopes: [] },
+  {
+    provider: 'google_meet',
+    displayName: 'Google Meet',
+    mainAgent: 'Scheduling Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/meetings.space.created', 'https://www.googleapis.com/auth/meetings.space.readonly'],
+  },
+  {
+    provider: 'google_tasks',
+    displayName: 'Google Tasks',
+    mainAgent: 'Scheduling Agent',
+    authKind: 'google_workspace',
+    scopes: ['https://www.googleapis.com/auth/tasks', 'https://www.googleapis.com/auth/tasks.readonly'],
+  },
+  { provider: 'google_keep', displayName: 'Google Keep', mainAgent: 'Knowledge Agent', authKind: 'enterprise_only', scopes: [] },
+  { provider: 'huggingface', displayName: 'Hugging Face', mainAgent: 'Hub Models', authKind: 'free_api', envVar: 'HF_TOKEN', scopes: [] },
+  { provider: 'arxiv', displayName: 'arXiv', mainAgent: 'Sage Scholar', authKind: 'free_api', scopes: [] },
+  { provider: 'wikidata', displayName: 'Wikidata', mainAgent: 'Lex Knowledge', authKind: 'free_api', scopes: [] },
+  { provider: 'openalex', displayName: 'OpenAlex', mainAgent: 'Sage Scholar', authKind: 'free_api', scopes: [] },
+  { provider: 'langchain', displayName: 'LangChain', mainAgent: 'Flow Architect', authKind: 'env_key', envVar: 'LANGCHAIN_API_KEY', scopes: [] },
+  { provider: 'crewai', displayName: 'CrewAI', mainAgent: 'Flow Architect', authKind: 'env_key', envVar: 'CREWAI_API_KEY', scopes: [] },
+  { provider: 'dify', displayName: 'Dify', mainAgent: 'Flow Architect', authKind: 'env_key', envVar: 'DIFY_API_KEY', scopes: [] },
+  { provider: 'dropbox', displayName: 'Dropbox', mainAgent: 'Vault Storage', authKind: 'env_key', envVar: 'DROPBOX_ACCESS_TOKEN', scopes: [] },
+];
+
+export const INTEGRATION_MAP = new Map<string, IntegrationCatalogDef>(
+  INTEGRATION_CATALOG.map((item) => [item.provider, item])
+);

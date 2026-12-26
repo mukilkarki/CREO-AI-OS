@@ -1,0 +1,333 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated operator profile and preferences stored under /users/{uid}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer", "description": "Positive integer surrogate ID for DTO compatibility." },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 600000 },
+        "role": { "type": "string", "enum": ["owner", "member"], "maxLength": 20 },
+        "defaultWorkspaceMode": { "type": "string", "enum": ["personal", "business"], "maxLength": 20 },
+        "dailyTokenLimit": { "type": "integer" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "preferences": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "displayName", "role", "defaultWorkspaceMode", "dailyTokenLimit", "timezone", "preferences", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "User-owned Personal or Business workspace environment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["personal", "business"], "maxLength": 20 },
+        "description": { "type": "string", "maxLength": 400 },
+        "defaultModel": { "type": "string", "maxLength": 120 },
+        "settings": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "slug", "mode", "description", "defaultModel", "settings", "createdAt", "updatedAt"]
+    },
+    "Agent": {
+      "title": "Agent",
+      "description": "AI agent configuration belonging to the authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "roleTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "systemInstruction": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "provider": { "type": "string", "enum": ["gemini", "openrouter"], "maxLength": 20 },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "thinkingLevel": { "type": "string", "enum": ["minimal", "low", "medium", "high"], "maxLength": 20 },
+        "toolPermissions": { "type": "array" },
+        "requiresApprovalFor": { "type": "array" },
+        "maxSteps": { "type": "integer" },
+        "isBuiltIn": { "type": "boolean" },
+        "isEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "slug", "name", "roleTitle", "specialty", "category", "systemInstruction", "provider", "modelId", "thinkingLevel", "toolPermissions", "requiresApprovalFor", "maxSteps", "isBuiltIn", "isEnabled", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Chat thread or Leela companion session scoped to a workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "orchestrationMode": { "type": "string", "enum": ["single", "sequential", "parallel", "auto"], "maxLength": 20 },
+        "activeAgentId": { "type": "integer" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "workspaceId", "title", "orchestrationMode", "lastMessageAt", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Individual message inside a user conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "integer" },
+        "agentId": { "type": "integer" },
+        "role": { "type": "string", "enum": ["user", "assistant", "system", "orchestrator"], "maxLength": 20 },
+        "content": { "type": "string", "maxLength": 100000 },
+        "modelUsed": { "type": "string", "maxLength": 120 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "conversationId", "role", "content", "metadata", "createdAt"]
+    },
+    "AgentRun": {
+      "title": "AgentRun",
+      "description": "Execution telemetry record for an agent step.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "conversationId": { "type": "integer" },
+        "parentRunId": { "type": "integer" },
+        "agentId": { "type": "integer" },
+        "agentName": { "type": "string", "maxLength": 80 },
+        "executionMode": { "type": "string", "maxLength": 40 },
+        "depth": { "type": "integer" },
+        "status": { "type": "string", "enum": ["queued", "running", "completed", "failed", "awaiting_approval", "cancelled"], "maxLength": 30 },
+        "inputSummary": { "type": "string", "maxLength": 500 },
+        "outputSummary": { "type": "string", "maxLength": 1000 },
+        "modelId": { "type": "string", "maxLength": 120 },
+        "latencyMs": { "type": "integer" },
+        "tokenEstimate": { "type": "integer" },
+        "errorMessage": { "type": "string", "maxLength": 1000 },
+        "startedAt": { "type": "string", "maxLength": 40 },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "workspaceId", "agentId", "executionMode", "depth", "status", "inputSummary", "outputSummary", "modelId", "latencyMs", "tokenEstimate", "createdAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Action item or reminder assigned within a workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "assignedAgentId": { "type": "integer" },
+        "sourceConversationId": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "blocked", "completed"], "maxLength": 20 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"], "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "tags": { "type": "array" },
+        "resultSummary": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "workspaceId", "title", "description", "status", "priority", "tags", "createdAt", "updatedAt"]
+    },
+    "Memory": {
+      "title": "Memory",
+      "description": "Persistent cross-session memory note used for context retrieval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "scope": { "type": "string", "enum": ["universal", "personal", "business", "agent"], "maxLength": 20 },
+        "category": { "type": "string", "enum": ["preference", "fact", "decision", "goal", "constraint", "workflow"], "maxLength": 20 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "source": { "type": "string", "enum": ["manual", "conversation", "document"], "maxLength": 20 },
+        "confidence": { "type": "integer" },
+        "isPinned": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "scope", "category", "title", "content", "source", "confidence", "isPinned", "isActive", "createdAt", "updatedAt"]
+    },
+    "Document": {
+      "title": "Document",
+      "description": "Workspace knowledge document (note, SOP, brief, reference, transcript).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "docType": { "type": "string", "enum": ["note", "sop", "brief", "reference", "transcript"], "maxLength": 20 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 40000 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "wordCount": { "type": "integer" },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "workspaceId", "title", "docType", "content", "summary", "wordCount", "tags", "createdAt", "updatedAt"]
+    },
+    "Integration": {
+      "title": "Integration",
+      "description": "Non-secret integration registry state for the user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["not_configured", "connected", "error", "disconnected"], "maxLength": 25 },
+        "scopes": { "type": "array" },
+        "accountEmail": { "type": "string", "maxLength": 254 },
+        "config": { "type": "object" },
+        "lastSyncAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "provider", "displayName", "status", "scopes", "config", "createdAt", "updatedAt"]
+    },
+    "Approval": {
+      "title": "Approval",
+      "description": "Human-in-the-loop approval record gating consequential external actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "agentId": { "type": "integer" },
+        "agentRunId": { "type": "integer" },
+        "actionType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "payload": { "type": "object" },
+        "riskLevel": { "type": "string", "enum": ["low", "medium", "high"], "maxLength": 20 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "executed"], "maxLength": 20 },
+        "decisionNote": { "type": "string", "maxLength": 500 },
+        "decidedAt": { "type": "string", "maxLength": 40 },
+        "executedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "workspaceId", "actionType", "title", "description", "payload", "riskLevel", "status", "createdAt", "updatedAt"]
+    },
+    "UsageEvent": {
+      "title": "UsageEvent",
+      "description": "Token and latency accounting record for AI calls.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "agentId": { "type": "integer" },
+        "agentRunId": { "type": "integer" },
+        "provider": { "type": "string", "maxLength": 40 },
+        "modelId": { "type": "string", "maxLength": 120 },
+        "eventType": { "type": "string", "maxLength": 40 },
+        "inputTokens": { "type": "integer" },
+        "outputTokens": { "type": "integer" },
+        "totalTokens": { "type": "integer" },
+        "latencyMs": { "type": "integer" },
+        "status": { "type": "string", "enum": ["success", "error", "blocked_limit"], "maxLength": 25 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "provider", "modelId", "eventType", "inputTokens", "outputTokens", "totalTokens", "latencyMs", "status", "createdAt"]
+    },
+    "Automation": {
+      "title": "Automation",
+      "description": "Reusable prompt workflow template scoped to a workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "integer" },
+        "agentId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "triggerType": { "type": "string", "enum": ["manual", "daily_brief", "weekly_review", "approval_gated"], "maxLength": 30 },
+        "promptTemplate": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "executionMode": { "type": "string", "enum": ["single", "sequential", "parallel", "auto"], "maxLength": 20 },
+        "requiresApproval": { "type": "boolean" },
+        "isEnabled": { "type": "boolean" },
+        "lastRunAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "workspaceId", "name", "description", "triggerType", "promptTemplate", "executionMode", "requiresApproval", "isEnabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private operator profile document strictly isolated to its owning Firebase user."
+    },
+    "/users/{uid}/workspaces/{workspaceId}": {
+      "schema": { "$ref": "Workspace" },
+      "description": "Workspaces belonging to the user."
+    },
+    "/users/{uid}/agents/{agentId}": {
+      "schema": { "$ref": "Agent" },
+      "description": "Built-in and custom AI agents configured by the user."
+    },
+    "/users/{uid}/conversations/{conversationId}": {
+      "schema": { "$ref": "Conversation" },
+      "description": "Messenger and Leela companion conversation threads."
+    },
+    "/users/{uid}/messages/{messageId}": {
+      "schema": { "$ref": "Message" },
+      "description": "Messages belonging to user conversations."
+    },
+    "/users/{uid}/agentRuns/{runId}": {
+      "schema": { "$ref": "AgentRun" },
+      "description": "Execution telemetry records for agent steps."
+    },
+    "/users/{uid}/tasks/{taskId}": {
+      "schema": { "$ref": "Task" },
+      "description": "Tasks and reminders inside user workspaces."
+    },
+    "/users/{uid}/memories/{memoryId}": {
+      "schema": { "$ref": "Memory" },
+      "description": "Long-term persistent memories."
+    },
+    "/users/{uid}/documents/{docId}": {
+      "schema": { "$ref": "Document" },
+      "description": "Workspace knowledge documents."
+    },
+    "/users/{uid}/integrations/{integrationId}": {
+      "schema": { "$ref": "Integration" },
+      "description": "Non-secret integration registry rows."
+    },
+    "/users/{uid}/approvals/{approvalId}": {
+      "schema": { "$ref": "Approval" },
+      "description": "Human-in-the-loop approval records."
+    },
+    "/users/{uid}/usageEvents/{eventId}": {
+      "schema": { "$ref": "UsageEvent" },
+      "description": "Token usage and latency logs."
+    },
+    "/users/{uid}/automations/{automationId}": {
+      "schema": { "$ref": "Automation" },
+      "description": "Reusable prompt automation templates."
+    }
+  }
+}

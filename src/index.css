@@ -1,0 +1,274 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-forest-canvas: #0c110f;
+  --color-forest-panel: #121815;
+  --color-forest-card: #18201c;
+  --color-forest-elevated: #1f2924;
+  --color-forest-border: #25312b;
+  --color-forest-hover: #21382b;
+  --color-creo-mint: #5be49b;
+  --color-creo-mint-soft: #d7f2de;
+}
+
+@layer base {
+  html {
+    background-color: #0c110f;
+    color: #ebf2ee;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mobile PWA safe-area & viewport ergonomics */
+html,
+body {
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.bottom-nav-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* Subtle forest-tinted scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(138, 168, 150, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(91, 228, 155, 0.4);
+}
+
+/* Focus visibility */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid #5be49b;
+  outline-offset: 2px;
+}
+
+/* ---- All-Hands AI Meetup: "Agents Assemble" Cinematic Animations ---- */
+@keyframes creo-assemble-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.4);
+    letter-spacing: 0.45em;
+    filter: blur(12px);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(0.96);
+    letter-spacing: 0.18em;
+    filter: blur(0px);
+  }
+  75% {
+    opacity: 1;
+    transform: scale(1.02);
+    letter-spacing: 0.22em;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18);
+    letter-spacing: 0.3em;
+    filter: blur(6px);
+  }
+}
+
+@keyframes creo-hero-slam {
+  0% {
+    opacity: 0;
+    transform: translateY(-90px) scale(0.2) rotate(-14deg);
+    filter: brightness(3.2) blur(8px);
+  }
+  42% {
+    opacity: 1;
+    transform: translateY(10px) scale(1.14) rotate(2deg);
+    filter: brightness(1.6) blur(0px);
+  }
+  65% {
+    transform: translateY(-4px) scale(0.96) rotate(-1deg);
+    filter: brightness(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+    filter: brightness(1);
+  }
+}
+
+@keyframes creo-shockwave {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.18);
+    border-width: 8px;
+  }
+  70% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.65);
+    border-width: 1px;
+  }
+}
+
+@keyframes creo-portal-spin {
+  0% {
+    transform: rotate(0deg) scale(0.96);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(360deg) scale(0.96);
+  }
+}
+
+@keyframes creo-portal-spin-reverse {
+  0% {
+    transform: rotate(360deg) scale(1);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes creo-spark-burst {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--spark-angle, 0deg)) translateY(0) scale(1.4);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--spark-angle, 0deg)) translateY(-190px) scale(0.3);
+  }
+}
+
+@keyframes creo-nameplate-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(32px) scale(0.92);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes creo-shine-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-22deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes creo-tile-land {
+  0% {
+    opacity: 0;
+    transform: scale(1.38) translateY(-18px);
+    box-shadow: 0 0 42px rgba(74, 222, 128, 0.75);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.95) translateY(2px);
+    box-shadow: 0 0 28px rgba(34, 211, 238, 0.55);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    box-shadow: 0 0 0 rgba(74, 222, 128, 0);
+  }
+}
+
+@keyframes creo-stage-flash {
+  0% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-creo-assemble-slam {
+  animation: creo-assemble-slam 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-creo-hero-slam {
+  animation: creo-hero-slam 0.72s cubic-bezier(0.18, 0.9, 0.25, 1.15) forwards;
+}
+.animate-creo-shockwave {
+  animation: creo-shockwave 0.95s ease-out forwards;
+}
+.animate-creo-portal-spin {
+  animation: creo-portal-spin 7s linear infinite;
+}
+.animate-creo-portal-spin-reverse {
+  animation: creo-portal-spin-reverse 5s linear infinite;
+}
+.animate-creo-spark-burst {
+  animation: creo-spark-burst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-creo-nameplate-rise {
+  animation: creo-nameplate-rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both;
+}
+.animate-creo-shine-sweep {
+  animation: creo-shine-sweep 1.1s ease-out 0.15s both;
+}
+.animate-creo-tile-land {
+  animation: creo-tile-land 0.65s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+.animate-creo-stage-flash {
+  animation: creo-stage-flash 0.55s ease-out forwards;
+}
+
